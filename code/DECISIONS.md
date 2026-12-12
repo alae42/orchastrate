@@ -44,3 +44,20 @@ Written for the interview: each entry says what I decided, the evidence, and the
   one-time description of the 88 images and videos, cached in `cache/creatives.json`.
 - Model ids are never hardcoded: `.env` names them and `--check` lists what the keys can use.
   Both providers went through model renames in 2026, so hardcoded ids would have broken.
+
+## D5. Allocation algorithm (greedy fill, whole dollars)
+
+- **Fundable** = campaign ad (not a peer), eligible scope, primary result confirmed with at least one
+  outcome, secondary rate confirmed and inside the limit, positive net value for net-value requests,
+  more than $1 of room under its caps, and not excluded by a request rule.
+- **Rank** by the client's objective: lowest spend per outcome (cost_per_outcome), highest net value
+  per dollar (net_value), most outcomes per dollar (max_confirmed_outcomes). Ties: more outcomes,
+  then lower ad id, then lower scope id. Ranking uses unrounded ratios.
+- **Fill** each option in rank order with floor(min(budget left, scope room, ad cap, shared-group
+  room)). Scope room is shared by all ads in the scope, which is why a capped best ad can leave room
+  for the second ad in the same scope (samples case_16 and case_26).
+- **Result:** 37/37 sample allocations and unallocated amounts match exactly (`tests/test_golden.py`).
+- **Rejected:** proportional splits or "fund only the single best option": both fail the samples,
+  which fill several placements up to their caps and leave the rest unallocated.
+- Booking modes for "one complete block" and "reservation" requests project outcomes as
+  floor(price x outcomes / spend) from the option's own history and book the best whole block.

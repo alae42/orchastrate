@@ -68,3 +68,25 @@ def test_metric_row_count_is_270():
     ds = load_dataset()
     total = sum(len(case_options(ds, ds.requests[c])) for c in SAMPLE_IDS)
     assert total == 270
+
+
+def compare_allocation(case_id: str) -> list[str]:
+    from tools.allocate import allocate
+    ds = load_dataset()
+    req = ds.requests[case_id]
+    res = allocate(ds, req, case_options(ds, req))
+    ours = sorted((a["ad_id"], a["scope_id"], a["amount"]) for a in res.allocations)
+    gold_rows = json.loads(GOLDEN[case_id]["allocations_json"])
+    gold = sorted((a["ad_variant_id"], a["scope"]["scope_id"], a["allocation_usd"]) for a in gold_rows)
+    errors = []
+    if ours != gold:
+        errors.append(f"allocations ours={ours} gold={gold}")
+    gold_un = float(GOLDEN[case_id]["unallocated_budget_usd"])
+    if abs(float(res.unallocated) - gold_un) > 1e-6:
+        errors.append(f"unallocated ours={res.unallocated} gold={gold_un}")
+    return errors
+
+
+@pytest.mark.parametrize("case_id", SAMPLE_IDS)
+def test_allocation_matches_golden(case_id):
+    assert compare_allocation(case_id) == []
