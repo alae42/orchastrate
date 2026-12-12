@@ -11,6 +11,10 @@ judge only that part: anything outside it is not seen in this placement.
 `visual_check` (when present) is the answer of a vision model that looked at this ad's actual
 media and was asked this exact rule. When it is a clear "true" or "false", follow it unless the
 descriptions contradict it with a specific detail; say which you relied on in `evidence`.
+If `visual_check.crop` is set (for example "top 76%"), that check looked at exactly the cropped
+render the rule allows, while the media descriptions describe the full, uncropped file. A detail
+found only in a description (such as text near the bottom edge) may lie outside the crop and is
+then not shown: follow the visual check for what the crop shows.
 
 Decide:
 - "true": the served creative satisfies every requirement in the rule. Also "true" when the text

@@ -105,3 +105,21 @@ def test_text_role_falls_back_to_the_next_listed_model(monkeypatch, tmp_path):
     llm.chat_json("spec", [{"role": "user", "content": "y"}])
     assert calls[-1] == "paid-model"  # sticky: the used-up model is not tried again
     assert llm.models_used() == {"spec": "groq:free-model,deepseek:paid-model"}
+
+
+def test_cut_off_answer_is_retried_with_more_room(monkeypatch, tmp_path):
+    import config
+    monkeypatch.setattr(config, "role_models", lambda role: [("deepseek", "m")])
+    monkeypatch.setattr(config, "LLM_CACHE_DIR", tmp_path)
+    llm = client.LLMClient(run_dir=None, fresh=True)
+    seen = []
+
+    def fake_create(provider, model, payload):
+        seen.append(payload["max_tokens"])
+        if len(seen) == 1:  # reasoning used the whole budget: empty answer, cut off
+            return {"choices": [{"message": {"content": ""}, "finish_reason": "length"}], "usage": {}}
+        return {"choices": [{"message": {"content": '{"ok": true}'}, "finish_reason": "stop"}], "usage": {}}
+
+    monkeypatch.setattr(llm, "_create", fake_create)
+    obj, usages, _raw = llm.chat_json("spec", [{"role": "user", "content": "x"}], max_tokens=1000, repairs=0)
+    assert obj == {"ok": True} and seen == [1000, 2000] and len(usages) == 2

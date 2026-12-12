@@ -257,15 +257,24 @@ class LLMClient:
         msgs = list(messages)
         last_err = None
         raw = ""
-        for attempt in range(repairs + 1):
+        repairs_left = repairs
+        while True:
             msg, rec = self.complete(role, msgs, case_id=case_id, json_mode=True, max_tokens=max_tokens)
             usages.append(rec)
             raw = msg.get("content") or ""
             try:
                 obj = parse_json_text(raw)
                 return (validator(obj) if validator else obj), usages, raw
-            except Exception as exc:  # invalid JSON or schema: ask once for a corrected object
+            except Exception as exc:
                 last_err = f"{type(exc).__name__}: {str(exc)[:1500]}"
+                if msg.get("_finish_reason") == "length" and max_tokens < 64000:
+                    # Cut off, usually because reasoning used the whole budget: the same request
+                    # with twice the room (not a repair round: the JSON was never finished).
+                    max_tokens = min(max_tokens * 2, 64000)
+                    continue
+                if repairs_left <= 0:
+                    break
+                repairs_left -= 1  # invalid JSON or schema: ask once for a corrected object
                 msgs = msgs + [{"role": "assistant", "content": raw[:6000]},
                                {"role": "user", "content": "That JSON did not validate: " + last_err +
                                 "\nReturn the corrected JSON object only."}]

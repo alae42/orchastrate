@@ -190,6 +190,9 @@ def _allocate_standard(ds: Dataset, req: dict, res: AllocationResult, cons: Cons
 def _allocate_blocks(req: dict, res: AllocationResult, cons: Constraints) -> None:
     remaining = res.budget
     max_n = cons.max_bookings or 1
+    # Rank bookings by the client's stated objective: net value only when the objective is net value
+    # (a reservation request with a cost-per-outcome objective is ranked on projected outcomes).
+    use_net = req["objective"] == "net_value"
     candidates = []
     for opt in res.ranked:
         quote = cons.quotes.get(opt.key)
@@ -206,10 +209,14 @@ def _allocate_blocks(req: dict, res: AllocationResult, cons: Constraints) -> Non
         proj = projected_outcomes(opt, amount)
         fc = {"projected_outcomes": proj, "booking_usd": _num(amount), "status": "projected",
               "basis": f"floor({amount:g}*{opt.outcomes}/{opt.spend:g})"}
-        if res.mode == "reservation" or req["objective"] == "net_value":
-            net = proj * ((opt.unit_value or 0) - (opt.incentive or 0)) - amount
+        if use_net:
+            if opt.unit_value is None:  # no value per outcome in force: its net value is unknown
+                res.steps.append(f"{opt.label}: no value per outcome in force, so its net value is unknown; not booked")
+                continue
+            incentive = opt.incentive or 0
+            net = proj * (opt.unit_value - incentive) - amount
             fc["projected_net_value_usd"] = round(net, 2)
-            fc["basis"] += f"; net = {proj}*({opt.unit_value:g}-{opt.incentive:g})-{amount:g}"
+            fc["basis"] += f"; net = {proj}*({opt.unit_value:g}-{incentive:g})-{amount:g}"
             score = (net, -opt.cost_per_outcome if opt.cost_per_outcome else 0)
         else:
             score = (proj, -(opt.cost_per_outcome or INF))
@@ -220,7 +227,7 @@ def _allocate_blocks(req: dict, res: AllocationResult, cons: Constraints) -> Non
     for score, opt, amount, source in candidates:
         if booked >= max_n:
             break
-        if (res.mode == "reservation" or req["objective"] == "net_value") and score[0] <= 0:
+        if use_net and score[0] <= 0:
             res.steps.append(f"{opt.label}: projected net value {score[0]:g} is not positive; not booked")
             continue
         if amount > remaining + 1e-9:

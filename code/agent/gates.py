@@ -37,7 +37,7 @@ def visual_check(ds, req: dict, cand: dict) -> dict | None:
     hit = rule_checks().get(rule_check_key(cand["ad_id"], cand["requirement"], window))
     if not hit:
         return None
-    return {k: hit.get(k) for k in ("compliant", "evidence", "reference", "played_window", "model")}
+    return {k: hit.get(k) for k in ("compliant", "evidence", "reference", "played_window", "crop", "model") if hit.get(k)}
 
 _BOILER = [re.compile(p, re.I) for p in (
     r"^Placement approval for this variant and segment\.?$",
@@ -195,6 +195,8 @@ def judge_gates(rc, req: dict, candidates: list[dict], tc) -> list[dict]:
                      json.dumps(payload, ensure_ascii=False, default=str)}]
         verdict = {"scope_id": cand["scope_id"], "ad_id": cand["ad_id"], "source": cand["source"],
                    "requirement": cand["requirement"], "compliant": "unknown", "evidence": "", "reference": "", "usage": []}
+        if seen:
+            verdict["visual_check"] = seen
         try:
             out, usage, raw = rc.llm.chat_json("gate", messages, validator=GateOut.model_validate,
                                                case_id=req["case_id"], max_tokens=8000)

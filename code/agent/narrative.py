@@ -189,8 +189,16 @@ def finalize(ds, req: dict, spec, out: NarrativeOut, pack: dict, alloc) -> dict:
     if want["creative"]:
         for cr in out.creative_recommendations:
             item = {"ad_variant_id": cr.ad_variant_id, "element": cr.element}
-            if cr.reference:
-                item["reference"] = cr.reference
+            reference = cr.reference
+            seg = ds.segments.get(cr.source_id or "")
+            if seg is not None and re.search(r"\d{1,2}:\d{2}", reference or ""):
+                # A cited video segment fixes the window: the reference is that segment's own
+                # start-end, so the evidence and the timestamp always agree.
+                window = E.ms_range(seg["segment_start_ms"], seg["segment_end_ms"])
+                if not (reference or "").strip().startswith(window.split("\u2013")[0]):
+                    reference = window
+            if reference:
+                item["reference"] = reference
             item["proposed_change"] = cr.proposed_change
             if cr.reason:
                 item["reason"] = cr.reason

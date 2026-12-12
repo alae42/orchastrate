@@ -99,7 +99,7 @@ def extract_spec(rc, req: dict, tc, scopes: list[dict]) -> tuple[RequestSpec, di
                 {"role": "user", "content": load_prompt("spec_extract") + "\n\nINPUT:\n" +
                  json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)}]
     spec, usage, raw = rc.llm.chat_json("spec", messages, validator=RequestSpec.model_validate,
-                                        case_id=req["case_id"], max_tokens=12000)
+                                        case_id=req["case_id"], max_tokens=32000)
     spec, notes = sanitize_spec(rc.ds, req, spec)
     missed = unaccounted_amounts(req, spec)
     review = {"unaccounted_amounts": [a for a, _ in missed]}
@@ -114,7 +114,7 @@ def extract_spec(rc, req: dict, tc, scopes: list[dict]) -> tuple[RequestSpec, di
                               "return the corrected full spec JSON. If none is, return the same spec unchanged."}]
         try:
             spec2, usage2, raw2 = rc.llm.chat_json("spec", follow, validator=RequestSpec.model_validate,
-                                                   case_id=req["case_id"], max_tokens=12000, repairs=0)
+                                                   case_id=req["case_id"], max_tokens=32000, repairs=0)
             usage = usage + usage2
             spec, notes2 = sanitize_spec(rc.ds, req, spec2)
             raw, notes = raw2, notes + notes2

@@ -11,6 +11,9 @@ from tools.allocate import AllocationResult
 from tools.metrics import Option, metric_entry
 
 _TS_RE = re.compile(r"(\d{1,2}):(\d{2}(?:\.\d+)?)")
+# A reference that is only a timestamp or a window ("00:04-00:07.8"). Quoted on-screen text such
+# as a pickup slot "11:10-11:15" is not a position in the video and is not checked.
+_TS_WINDOW = re.compile(r"^\s*\d{1,2}:\d{2}(?:\.\d+)?(?:\s*[\u2013-]\s*\d{1,2}:\d{2}(?:\.\d+)?)?\s*$")
 
 
 def ref_visible(ds: Dataset, req: dict, source_id: str) -> str | None:
@@ -161,7 +164,7 @@ def validate_row(ds: Dataset, req: dict, row: dict, options: list[Option], alloc
         sid = cr.get("source_id")
         if sid and ref_visible(ds, req, sid):
             errors.append(f"creative recommendation source: {ref_visible(ds, req, sid)}")
-        if video_durations and ad in video_durations and cr.get("reference"):
+        if video_durations and ad in video_durations and _TS_WINDOW.match(cr.get("reference") or ""):
             dur = video_durations[ad]
             for sec in stamp_seconds(cr["reference"]):
                 if dur and sec > dur + 0.5:
