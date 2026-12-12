@@ -241,3 +241,31 @@ Written for the interview: each entry says what I decided, the evidence, and the
   descriptions and the rule checks.
 - The booking mode no longer turns unknown values into "standard". An unknown mode fails
   validation, so the repair round asks again instead of filling a block booking as standard.
+
+## D18. Testing the 51 creative-rule cases before the full run
+
+- The 37 worked samples barely touch the creative rules: only 3 of the 51 requests with
+  rule-carrying limits are samples. So those 51 were run on their own (with
+  `--case ...`, which never writes the submitted `output.csv`) and checked against the two
+  answers worked out by hand (case_52, case_78), the evaluator, and the plain-rule plan.
+- What it found, and the fixes (all general, none case-specific):
+  - Harder requests need longer reasoning. Specs used up to 14.4k output tokens, and 19 calls
+    were cut off at 12k (3 empty specs). The limit is now 32k, and a cut-off answer is asked
+    again with twice the room instead of being sent to a JSON repair round.
+  - A rule may show only part of an image ("the top 76% of its height"). The media check
+    now crops the image in code, as the played window does for video. The rule judge is told
+    that a cropped check saw exactly what runs, while descriptions cover the full file. On the
+    full image, another city's address below the crop line had wrongly failed the Nashik ad.
+  - Block bookings are ranked by the client's objective. "Reserve the next slot" had been
+    read as a reservation, and reservations were always ranked by net value, which crashed on
+    a request with no value per outcome. Net value is now used only for a net-value objective.
+  - The validator read a quoted on-screen pickup slot ("11:10-11:15") as a video timestamp.
+    Only a pure timestamp reference is now checked against the video length.
+  - A creative idea that cites a video segment now carries that segment's own window.
+- Result on the 51: 50 PASS and 1 WARN (one rule unverifiable, placement blocked); both
+  hand-worked answers match.
+- The rule judge (DeepSeek, with reasoning) agreed with the Flash-Lite media checks 74 times
+  and differed 10 times. Where it differed, it was mostly right, using facts the media check
+  does not weigh: the CTA button, the copy language, background music in a "silent" cut, and
+  whether a shot falls inside the played window. So the judge decides, with the media check
+  as strong evidence rather than a veto.
