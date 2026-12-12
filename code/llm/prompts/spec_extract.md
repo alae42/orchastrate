@@ -11,14 +11,19 @@ Return this JSON object (omit nothing; use [] / null / false when not applicable
    "creative_edit","new_creative_brief","peer_benchmark","peer_idea","engagement_target",
    "forecast","sensitivity","order_to_book","limit_headroom","language_check","audit"],
  "referenced": {"deliveries": [ids named in the question], "ads": [...], "comparisons": [...], "scopes": [...]},
- "booking": {"mode": "standard" | "indivisible_block" | "reservation",
+ "booking": {"mode": "standard" | "indivisible_block" | "reservation" | "menu",
              "max_bookings": int or null,
-             "quotes": [{"ad_id","scope_id","amount_usd","source"}]},
+             "quotes": [{"ad_id","scope_id","amount_usd","source"}],
+             "menu": [{"name", "parts": [{"ad_id","scope_id","amount_usd","projected_outcomes",
+                       "projected_secondary_events","projected_secondary_base"}], "excludes": [option names], "max_count"}],
+             "menu_combined_secondary": bool, "menu_scope_limit_pct": number or null},
  "unit_values": [{"ad_id" or null, "value_usd", "before_incentive": bool, "effective_on": "YYYY-MM-DD" or null, "source"}],
  "incentive_per_outcome_usd": number or null,
  "shared_caps": [{"ad_ids": [...], "scope_ids": [...], "amount_usd", "effective_on", "source"}],
  "exclusions": [{"ad_id" or null, "scope_id" or null, "reason", "source"}],
  "creative_gates": [{"scope_id", "ad_ids": [...], "requirement", "source", "played_window_only": bool}],
+ "secondary_bounds": [{"ad_id","scope_id","report_id","adjudicated","adjudicated_events","unresolved",
+                       "max_events_per_unresolved","denominator","rule": "worst_case" | "best_case","source"}],
  "test": {"requested": bool, "result_needed_by": "YYYY-MM-DD" or null,
           "options": [{"name","scope_id","arms","per_arm_media_usd","one_time_fee_usd","total_cost_usd",
                        "needed_per_arm","available_per_arm","per_arm_per_day","start_date","review_days","source"}]},
@@ -36,6 +41,15 @@ How to fill it:
   alternatives", "Use at most one"). Otherwise "standard". max_bookings: the stated maximum
   ("at most one" = 1), else null. quotes: one per bookable (ad, scope) taken from the IN-FORCE
   limit that states the signed amount (never a superseded/provisional or future one).
+  "menu" when the client offers a fixed set of booking options whose amounts and projected counts
+  cannot be prorated ("three fixed booking options", "cannot be prorated", a two-market bundle).
+  One menu item per option, named as written; parts: one per ad and market it buys, with the amount,
+  projected qualifying outcomes, and projected secondary events with the base they are counted over
+  ("3 expected uninstalls from 20 installs" -> events 3, base 20); excludes: the options it overlaps
+  or cannot be combined with ("The bundle overlaps both standalone buys"); max_count from "Buy each
+  option at most once" (1). menu_combined_secondary: true when the secondary limit applies to the
+  combined projected counts of what is booked. menu_scope_limit_pct: an extra cap on the projected
+  rate "in every funded market", else null.
 - unit_values: contribution per qualifying outcome when `outcome_value_usd` is empty, from the
   question or a limit reason ("Contribution is $9.20 per qualifying order ... before the per-order
   incentive" -> value 9.20, before_incentive true). Give every dated version with its
@@ -46,7 +60,15 @@ How to fill it:
 - shared_caps: a cap shared by several ads/scopes ("The shared cap covers ad_135 and ad_136
   together"). List every dated version with its effective_on.
 - exclusions: only explicit rules that forbid funding an ad or scope today (e.g. "Boston is closed
-  for this buy", "do not fund the archive audience"), not ordinary performance judgments.
+  for this buy", "do not fund the archive audience"), not ordinary performance judgments. Two test
+  slots or arms that are mutually exclusive with each other are a test term (test.options), never
+  an exclusion of the rollout ad.
+- secondary_bounds: when the question gives counts for a secondary audit that is still pending
+  ("98 have been adjudicated and two are unresolved", "each unresolved checkout can add at most one
+  misroute", "the denominator stays 100", "0 misroutes among the 98") and says which case must meet
+  the limit before spending ("Require the worst-case rate to be at or below the 2% limit"): one item
+  per ad with adjudicated, adjudicated_events, unresolved, max_events_per_unresolved, denominator
+  and rule ("worst_case" or "best_case"); report_id when the question or pack names it.
 - creative_gates: requirements on what the creative must show/say to run in a placement, from the
   question or from IN-FORCE limit reasons ("must visibly show a light upper and contrasting Swoosh",
   "maximum 4-second video slot", "signed off only the English body copy"). One gate per

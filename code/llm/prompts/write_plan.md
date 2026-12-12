@@ -24,6 +24,15 @@ rationale (always): written for the client, 3-6 short sentences, about 60-140 wo
   $100, net per dollar, combined totals of the funded options, which placement has cap room).
 - For pending results say when they arrive and whether that is after the decision deadline.
   Say why any money stays unallocated. Leave out facts the client did not ask about.
+- `outcome_count_status` "settled_zero" means the count IS settled at 0 (cost per outcome is
+  undefined, which is the only reason the primary shows "unavailable"); a condition such as "only if
+  the cohort has a settled count of zero" is met. "pending" means reconciliation is still open: a
+  dashboard placeholder 0 is not a settled count.
+- An option with `secondary_bound` has a pending audit the client gave counts for: report its
+  best_rate_pct and worst_rate_pct, max_additional_events (more events it can absorb and still meet
+  the limit), which bound the client's rule uses, and the evidence that would change the decision.
+- When `allocation.mode` is "menu", the client offered fixed booking options: name the option(s)
+  booked, their planned counts (block_forecast) and why the other combinations lost (fill_steps).
 
 comparisons (ONLY when `wants.comparisons` is true; otherwise []):
 - Completed test: {"status":"analyzed","comparison_id": recorded id,"arms": recorded arm ids,

@@ -258,6 +258,72 @@ def sanitize_spec(ds, req: dict, spec: RequestSpec) -> tuple[RequestSpec, list[s
     if spec.booking.max_bookings is not None and spec.booking.max_bookings < 1:
         spec.booking.max_bookings = None
 
+    # fixed booking menu and pending-audit bounds: every amount and count must be written in the question
+    q_nums = _numbers_in(req["question"])
+
+    def in_question(x) -> bool:
+        return x is None or any(abs(n - float(x)) < 1e-6 for n in q_nums)
+
+    clean_menu = []
+    for m in spec.booking.menu:
+        bad = None
+        for p in m.parts:
+            if p.ad_id not in ds.ads or not p.amount_usd or p.amount_usd <= 0:
+                bad = "unknown ad or no amount"
+            elif p.scope_id not in case_scopes:
+                where = sorted({s for s in case_scopes for d in V.visible_deliveries(ds, s, req["as_of"])
+                                if d["ad_id"] == p.ad_id})
+                if len(where) == 1:
+                    p.scope_id = where[0]
+                else:
+                    bad = f"no single case scope for {p.ad_id}"
+            if bad is None and not all(in_question(v) for v in (p.amount_usd, p.projected_outcomes,
+                                                                 p.projected_secondary_events, p.projected_secondary_base)):
+                bad = "an amount or projected count is not in the question"
+            if bad:
+                break
+        if bad or not m.parts:
+            notes.append(f"dropped menu option {m.name!r}: {bad or 'no parts'}")
+            continue
+        clean_menu.append(m)
+    names = {m.name for m in clean_menu}
+    for m in clean_menu:  # overlap works both ways
+        m.excludes = [e for e in dict.fromkeys(m.excludes) if e in names and e != m.name]
+    for m in clean_menu:
+        for e in m.excludes:
+            other = next(o for o in clean_menu if o.name == e)
+            if m.name not in other.excludes:
+                other.excludes.append(m.name)
+    spec.booking.menu = clean_menu
+    if not in_question(spec.booking.menu_scope_limit_pct):
+        notes.append(f"dropped per-scope menu limit {spec.booking.menu_scope_limit_pct}: not in the question")
+        spec.booking.menu_scope_limit_pct = None
+    if spec.booking.mode == "menu" and not clean_menu:
+        notes.append("menu booking without a usable option; standard fill used")
+        spec.booking.mode = "standard"
+
+    clean_bounds = []
+    for b in spec.secondary_bounds:
+        if b.ad_id not in ds.ads:
+            notes.append(f"dropped secondary bound for unknown ad {b.ad_id}")
+            continue
+        if b.scope_id is not None and b.scope_id not in case_scopes:
+            b.scope_id = None
+        counts_ok = (b.denominator is not None and b.adjudicated_events is not None
+                     and in_question(b.denominator) and in_question(b.adjudicated_events)
+                     and (b.max_events_per_unresolved == 1 or in_question(b.max_events_per_unresolved)))
+        if counts_ok and b.unresolved is not None and not in_question(b.unresolved):
+            # "two are unresolved" is written in words: accept it when it is denominator - adjudicated
+            counts_ok = (b.adjudicated is not None and in_question(b.adjudicated)
+                         and abs(float(b.denominator) - float(b.adjudicated) - float(b.unresolved)) < 1e-6)
+        if counts_ok and b.unresolved is None:
+            counts_ok = b.adjudicated is not None and in_question(b.adjudicated)
+        if not counts_ok:
+            notes.append(f"dropped secondary bound for {b.ad_id}: its counts are not all in the question")
+            continue
+        clean_bounds.append(b)
+    spec.secondary_bounds = clean_bounds
+
     for opt in spec.test.options:
         opt.start_date = _date_ok(opt.start_date)
         for fld in ("per_arm_media_usd", "one_time_fee_usd", "total_cost_usd", "per_arm_per_day"):
@@ -341,14 +407,37 @@ def spec_to_constraints(rc, req: dict, spec: RequestSpec, options, tc) -> tuple[
         if not cons.quotes:
             notes["warnings"].append(f"booking mode {mode} without any in-force quote; standard fill used")
             cons.mode = "standard"
+    elif mode == "menu" and spec.booking.menu:
+        # fixed booking options (amounts and projected counts already checked against the question)
+        option_keys = {o.key for o in options}
+        menu = []
+        for m in spec.booking.menu:
+            parts = [{"key": (p.ad_id, p.scope_id), "amount": float(p.amount_usd), "outcomes": p.projected_outcomes,
+                      "sec_events": p.projected_secondary_events, "sec_base": p.projected_secondary_base}
+                     for p in m.parts]
+            missing = [f"{a}@{s}" for (a, s) in (pt["key"] for pt in parts) if (a, s) not in option_keys]
+            if missing:
+                notes["warnings"].append(f"menu option {m.name!r} skipped: {', '.join(missing)} is not an option of this case")
+                continue
+            menu.append({"name": m.name, "parts": parts, "excludes": set(m.excludes), "max_count": m.max_count})
+        if menu:
+            cons.mode, cons.menu = "menu", menu
+            cons.menu_combined = bool(spec.booking.menu_combined_secondary)
+            cons.menu_scope_limit_pct = spec.booking.menu_scope_limit_pct
+            notes["menu"] = [{"name": m["name"], "excludes": sorted(m["excludes"]), "max_count": m["max_count"],
+                              "parts": [{"option": f"{pt['key'][0]}@{pt['key'][1]}", **{k: v for k, v in pt.items() if k != "key"}}
+                                        for pt in m["parts"]]} for m in menu]
+        else:
+            notes["warnings"].append("menu booking without a usable option; standard fill used")
 
-    # creative gates: judge only options that could otherwise be funded
+    # creative gates: judge only options that could otherwise be funded (or that a menu option buys)
     from agent.gates import gate_candidates, judge_gates
     from tools.allocate import exclusion_reason, option_caps
+    menu_keys = {pt["key"] for m in cons.menu for pt in m["parts"]}
     live = []
     for o in options:
         caps = option_caps(ds, req, o, cons)
-        if exclusion_reason(o, caps, req, cons) is None:
+        if exclusion_reason(o, caps, req, cons) is None or o.key in menu_keys:
             live.append(o)
     cands = gate_candidates(ds, req, live, spec)
     if cands:

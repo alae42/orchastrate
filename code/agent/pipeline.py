@@ -92,6 +92,9 @@ def run_case(rc: RunContext, case_id: str) -> tuple[dict, dict]:
 
     # 3. metrics for every option (pooled, as_of-aware)
     options = case_options(ds, req, unit_values, incentive)
+    if spec is not None and spec.secondary_bounds:
+        from tools.metrics import apply_secondary_bounds
+        trace["secondary_bounds"] = apply_secondary_bounds(options, spec.secondary_bounds, req)
     tc.calls.append({"name": "query_performance", "args": {"case_id": case_id, "as_of": req["as_of"]},
                      "result_ids": sorted({d["delivery_id"] for o in options for d in o.deliveries}), "ms": 0})
 

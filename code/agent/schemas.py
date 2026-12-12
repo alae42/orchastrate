@@ -44,10 +44,61 @@ class Quote(_Base):
     source: str = "question"
 
 
+class MenuPart(_Base):
+    """One placement inside a fixed booking option: amount and the projected counts it buys."""
+    ad_id: str | None = None
+    scope_id: str | None = None
+    amount_usd: float | None = None
+    projected_outcomes: float | None = None
+    projected_secondary_events: float | None = None  # e.g. expected uninstalls
+    projected_secondary_base: float | None = None    # e.g. installs the rate is taken over
+
+
+class MenuOption(_Base):
+    """A fixed, non-proratable booking option from the client's menu (a single buy or a bundle)."""
+    name: str = "option"
+    parts: list[MenuPart] = Field(default_factory=list)
+    excludes: list[str] = Field(default_factory=list)  # names of options it cannot be combined with
+    max_count: int = 1
+    source: str = "question"
+
+    @field_validator("parts", mode="before")
+    @classmethod
+    def _parts(cls, v):
+        return _valid_items(MenuPart, v)
+
+    @field_validator("excludes", mode="before")
+    @classmethod
+    def _excludes(cls, v):
+        return _str_items(v)
+
+    @field_validator("max_count", mode="before")
+    @classmethod
+    def _max_count(cls, v):
+        try:
+            v = int(v)
+        except (TypeError, ValueError):
+            return 1
+        return v if v >= 1 else 1
+
+
 class Booking(_Base):
-    mode: Literal["standard", "indivisible_block", "reservation"] = "standard"
+    mode: Literal["standard", "indivisible_block", "reservation", "menu"] = "standard"
     max_bookings: int | None = None
     quotes: list[Quote] = Field(default_factory=list)
+    menu: list[MenuOption] = Field(default_factory=list)
+    menu_combined_secondary: bool = False     # the limit applies to the combined projected counts
+    menu_scope_limit_pct: float | None = None  # an extra cap on the projected rate in every funded scope
+
+    @field_validator("menu", mode="before")
+    @classmethod
+    def _menu(cls, v):
+        return _valid_items(MenuOption, v)
+
+    @field_validator("menu_combined_secondary", mode="before")
+    @classmethod
+    def _combined(cls, v):
+        return bool(v)
 
     @field_validator("mode", mode="before")
     @classmethod
@@ -83,6 +134,32 @@ class Exclusion(_Base):
     scope_id: str | None = None
     reason: str = ""
     source: str = "question"
+
+
+class SecondaryBound(_Base):
+    """Counts the client gives for a still-pending secondary audit, and which bound must meet the limit.
+    Example: 98 of a fixed 100 adjudicated with 0 events, 2 unresolved, at most 1 event each."""
+    ad_id: str | None = None
+    scope_id: str | None = None
+    report_id: str | None = None
+    adjudicated: float | None = None              # units already adjudicated (98)
+    adjudicated_events: float | None = None       # events among them (0)
+    unresolved: float | None = None               # units still open (2); denominator - adjudicated if omitted
+    max_events_per_unresolved: float = 1.0
+    denominator: float | None = None              # fixed denominator (100)
+    rule: Literal["worst_case", "best_case"] = "worst_case"
+    source: str = "question"
+
+    @field_validator("rule", mode="before")
+    @classmethod
+    def _rule(cls, v):
+        v = str(v or "worst_case").strip().lower().replace(" ", "_").replace("-", "_")
+        return v if v in ("worst_case", "best_case") else "worst_case"
+
+    @field_validator("max_events_per_unresolved", mode="before")
+    @classmethod
+    def _per(cls, v):
+        return 1.0 if v is None else v
 
 
 class CreativeGate(_Base):
@@ -143,7 +220,7 @@ class Outputs(_Base):
 
 
 _SPEC_ITEMS = {"unit_values": UnitValue, "shared_caps": SharedCap, "exclusions": Exclusion,
-               "creative_gates": CreativeGate}
+               "creative_gates": CreativeGate, "secondary_bounds": SecondaryBound}
 
 
 class RequestSpec(_Base):
@@ -155,13 +232,14 @@ class RequestSpec(_Base):
     shared_caps: list[SharedCap] = Field(default_factory=list)
     exclusions: list[Exclusion] = Field(default_factory=list)
     creative_gates: list[CreativeGate] = Field(default_factory=list)
+    secondary_bounds: list[SecondaryBound] = Field(default_factory=list)
     test: TestSpec = Field(default_factory=TestSpec)
     outputs: Outputs = Field(default_factory=Outputs)
     sub_questions: list[str] = Field(default_factory=list)
     extra_outputs: list[str] = Field(default_factory=list)
     notes: str = ""
 
-    @field_validator("unit_values", "shared_caps", "exclusions", "creative_gates", mode="before")
+    @field_validator("unit_values", "shared_caps", "exclusions", "creative_gates", "secondary_bounds", mode="before")
     @classmethod
     def _items(cls, v, info):
         return _valid_items(_SPEC_ITEMS[info.field_name], v)

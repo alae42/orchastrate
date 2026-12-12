@@ -28,6 +28,11 @@ class Constraints:
     mode: str = "standard"
     quotes: dict = field(default_factory=dict)         # (ad_id, scope_id) -> (amount_usd, source)
     max_bookings: int | None = None
+    # fixed booking menu (mode "menu"): [{"name", "parts": [{"key": (ad, scope), "amount", "outcomes",
+    # "sec_events", "sec_base"}], "excludes": set[str], "max_count": int}]; solved by tools/menu.py
+    menu: list = field(default_factory=list)
+    menu_combined: bool = False                        # limit applies to the combined projected counts
+    menu_scope_limit_pct: float | None = None          # extra cap on the projected rate per funded scope
 
 
 @dataclass
@@ -86,11 +91,17 @@ def exclusion_reason(opt: Option, caps: OptionCaps, req: dict, cons: Constraints
         return "peer ad (benchmark only)"
     if opt.key in cons.excluded:
         return cons.excluded[opt.key]
+    if opt.outcomes == 0:  # settled at zero (cost per outcome undefined), not missing or pending
+        return "settled count of 0 qualifying outcomes at the cutoff"
     if opt.primary_status != V.CONFIRMED:
         return f"primary result {opt.primary_status} at the cutoff"
     if not opt.outcomes:
         return "no confirmed qualifying outcomes"
-    if opt.sec_status != V.CONFIRMED:
+    bound = getattr(opt, "sec_bound", None)
+    if opt.sec_status != V.CONFIRMED and not (bound and bound.get("fundable")):
+        if bound:
+            return (f"{req['secondary_metric']} {opt.sec_status}: the {bound['rule'].replace('_', '-')} rate "
+                    f"{bound['rule_rate_pct']:g}% misses the {req['secondary_operator']} {req['secondary_limit_pct']}% limit")
         return f"{req['secondary_metric']} {opt.sec_status} at the cutoff"
     if not opt.meets_limit:
         return f"{req['secondary_metric']} {opt.sec_rate}% misses the {req['secondary_operator']} {req['secondary_limit_pct']}% limit"
@@ -142,6 +153,9 @@ def allocate(ds: Dataset, req: dict, options: list[Option], cons: Constraints | 
 
     if cons.mode in ("indivisible_block", "reservation") and cons.quotes:
         _allocate_blocks(req, res, cons)
+    elif cons.mode == "menu" and cons.menu:
+        from tools.menu import allocate_menu  # fixed, non-proratable booking options
+        allocate_menu(req, res, cons)
     else:
         _allocate_standard(ds, req, res, cons)
 

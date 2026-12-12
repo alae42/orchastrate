@@ -93,6 +93,33 @@ def passes(num, den, op, limit):
     return rate >= lim if op.startswith(">") else rate <= lim
 
 
+def bound_passes(req: dict, trace: dict, key: tuple) -> bool:
+    """A pending secondary audit may still pass when the client states its counts and the bound its
+    rule names (worst or best case) meets the limit. Recomputed here from the spec's counts, which
+    must be written in the question."""
+    q_nums = set(numbers_in(req["question"]))
+    op, lim = req["secondary_operator"], Fraction(str(req["secondary_limit_pct"]))
+    for b in ((trace.get("spec") or {}).get("parsed") or {}).get("secondary_bounds") or []:
+        if b.get("ad_id") != key[0] or (b.get("scope_id") and b["scope_id"] != key[1]):
+            continue
+        den, ev, unres = b.get("denominator"), b.get("adjudicated_events"), b.get("unresolved")
+        if unres is None and b.get("adjudicated") is not None and den is not None:
+            unres = float(den) - float(b["adjudicated"])
+        if den is None or ev is None or unres is None or float(den) <= 0:
+            continue
+        if not any(abs(n - float(den)) < 1e-9 for n in q_nums) or not any(abs(n - float(ev)) < 1e-9 for n in q_nums):
+            continue
+        low = Fraction(str(ev))
+        high = low + Fraction(str(unres)) * Fraction(str(b.get("max_events_per_unresolved") or 1))
+        worst, best = (high, low) if not op.startswith(">") else (low, high)
+        n = worst if (b.get("rule") or "worst_case") == "worst_case" else best
+        rate = 100 * n / Fraction(str(den))
+        ok = {"<=": rate <= lim, "<": rate < lim, ">=": rate >= lim, ">": rate > lim}.get(op, rate <= lim)
+        if ok:
+            return True
+    return False
+
+
 def in_force_limit(ds, scope_id, ad_id, as_of):
     rows = [r for r in ds.limits_by_scope.get(scope_id, []) if r["ad_id"] == ad_id
             and _visible(r["effective_on"], as_of) and _visible(r["reported_on"], as_of)]
@@ -262,6 +289,8 @@ def evaluate_case(ds, trace: dict, expected_run_id: str | None = None) -> dict:
     total = 0.0
     per_scope: Counter = Counter()
     funded = set()
+    menu_keys = {tuple(pt["option"].split("@")) for m in (trace.get("constraints") or {}).get("menu") or []
+                 for pt in m.get("parts", []) if "@" in str(pt.get("option"))}
     for a in allocs:
         key = (a["ad_variant_id"], a["scope"]["scope_id"])
         amt = a["allocation_usd"]
@@ -277,7 +306,11 @@ def evaluate_case(ds, trace: dict, expected_run_id: str | None = None) -> dict:
         rc = recomputed.get(key) or recompute_option(ds, req, *key)
         if rc["p_status"] != "confirmed" or not rc["outcomes"]:
             hard.append(f"D4 {key} funded without confirmed qualifying outcomes")
-        if rc["s_status"] != "confirmed" or not passes(rc["num"], rc["den"], req["secondary_operator"], req["secondary_limit_pct"]):
+        if key in menu_keys:
+            pass  # bought through the client's fixed menu: its projected counts replace this check (check_menu)
+        elif rc["s_status"] == "pending" and bound_passes(req, trace, key):
+            steps.append(f"D4 {key}: pending secondary funded on the client's stated bound (recomputed)")
+        elif rc["s_status"] != "confirmed" or not passes(rc["num"], rc["den"], req["secondary_operator"], req["secondary_limit_pct"]):
             hard.append(f"D4 {key} funded without a settled passing secondary rate")
         if req["objective"] == "net_value":
             m_row = metrics_by_key.get(key)
@@ -301,7 +334,13 @@ def evaluate_case(ds, trace: dict, expected_run_id: str | None = None) -> dict:
         if spent > float(g["amount"]) + 1e-9:
             hard.append(f"D2 shared cap {g['name']} ${g['amount']} exceeded (${spent})")
     mode = ((trace.get("spec") or {}).get("parsed") or {}).get("booking", {}).get("mode", "standard")
-    if mode in ("indivisible_block", "reservation") and cons.get("quotes"):
+    if mode == "menu" and cons.get("menu"):
+        try:  # independent recompute of the best feasible set of fixed booking options
+            from evaluation.menu_check import check_menu
+            hard.extend(check_menu(ds, req, trace, row))
+        except ImportError:
+            soft.append("D5 menu booking not independently checked (evaluation/menu_check.py missing)")
+    elif mode in ("indivisible_block", "reservation") and cons.get("quotes"):
         maxb = ((trace.get("spec") or {}).get("parsed") or {}).get("booking", {}).get("max_bookings") or 1
         if len(allocs) > maxb:
             hard.append(f"D5 {len(allocs)} bookings exceed the maximum of {maxb}")

@@ -64,6 +64,7 @@ class Option:
     net_value: float | None = None
     primary_value: float | int | None = None
     ad_source: str = "campaign"
+    sec_bound: dict | None = None                            # best/worst case of a pending audit (apply_secondary_bounds)
 
     @property
     def key(self) -> tuple[str, str]:
@@ -181,10 +182,85 @@ def case_options(ds: Dataset, req: dict, unit_values: dict | None = None,
     return out
 
 
+def secondary_bound(opt: Option, bound, req: dict) -> dict | None:
+    """Best and worst case of a pending secondary audit from counts the client states.
+
+    bound: a SecondaryBound (or dict) with adjudicated_events, unresolved (or adjudicated),
+    max_events_per_unresolved and a fixed denominator. Confirmed reports of the option's other
+    deliveries are pooled in. `fundable` says whether the bound the client named (worst or best
+    case) meets the limit; meets_limit is true only when even the worst case passes.
+    """
+    get = (lambda k: bound.get(k)) if isinstance(bound, dict) else (lambda k: getattr(bound, k, None))
+    den, events = get("denominator"), get("adjudicated_events")
+    if den is None or events is None or float(den) <= 0 or float(events) < 0:
+        return None
+    unresolved = get("unresolved")
+    if unresolved is None and get("adjudicated") is not None:
+        unresolved = float(den) - float(get("adjudicated"))
+    if unresolved is None or float(unresolved) < 0:
+        return None
+    per = float(get("max_events_per_unresolved") if get("max_events_per_unresolved") is not None else 1.0)
+    extra_num = extra_den = 0
+    for _did, row, st in opt.secondary_reports:
+        if st == V.CONFIRMED:
+            extra_num += int(row["numerator"])
+            extra_den += int(row["denominator"])
+    n_best = Fraction(str(events)) + extra_num
+    n_worst = n_best + Fraction(str(unresolved)) * Fraction(str(per))
+    d = Fraction(str(den)) + extra_den
+    op, lim = req["secondary_operator"], req["secondary_limit_pct"]
+
+    def ok(n: Fraction) -> bool:
+        return meets(n.numerator * d.denominator, n.denominator * d.numerator, op, lim)
+
+    best_ok, worst_ok = ok(n_best), ok(n_worst)
+    rule = get("rule") or "worst_case"
+    # most additional events the option can absorb before the rate misses the limit
+    tolerable = None
+    if op in ("<=", "<") and best_ok:
+        tolerable = 0
+        while ok(n_best + tolerable + 1) and tolerable < int(d) + 1:
+            tolerable += 1
+    best_pct = round(float(100 * n_best / d), 2)
+    worst_pct = round(float(100 * n_worst / d), 2)
+    if op in (">=", ">"):  # for a floor, the worst case is the lowest rate: no new passes
+        best_pct, worst_pct = worst_pct, best_pct
+        best_ok, worst_ok = worst_ok, best_ok
+    rule_ok = worst_ok if rule == "worst_case" else best_ok
+    return {
+        "rule": rule, "report_id": get("report_id"), "source": get("source") or "question",
+        "adjudicated_events": float(events), "unresolved": float(unresolved), "max_events_per_unresolved": per,
+        "denominator": float(den), "best_rate_pct": best_pct, "worst_rate_pct": worst_pct,
+        "rule_rate_pct": worst_pct if rule == "worst_case" else best_pct,
+        "fundable": bool(rule_ok), "max_additional_events": tolerable,
+        "meets_limit": True if worst_ok else (False if not best_ok else None),
+    }
+
+
+def apply_secondary_bounds(options: list[Option], bounds, req: dict) -> list[str]:
+    """Attach client-stated bounds to options whose secondary result is still pending."""
+    notes = []
+    for b in bounds or []:
+        ad = getattr(b, "ad_id", None) if not isinstance(b, dict) else b.get("ad_id")
+        scope = getattr(b, "scope_id", None) if not isinstance(b, dict) else b.get("scope_id")
+        for opt in options:
+            if opt.ad_id != ad or (scope and opt.scope_id != scope) or opt.sec_status != V.PENDING:
+                continue
+            sb = secondary_bound(opt, b, req)
+            if sb is None:
+                notes.append(f"secondary bound for {opt.label} ignored: incomplete counts")
+                continue
+            opt.sec_bound = sb
+            opt.meets_limit = sb["meets_limit"]
+            notes.append(f"{opt.label}: pending {req['secondary_metric']} bounded at {sb['best_rate_pct']:g}%"
+                         f"-{sb['worst_rate_pct']:g}% ({sb['rule']}: {'meets' if sb['fundable'] else 'misses'} the limit)")
+    return notes
+
+
 def metric_entry(opt: Option, req: dict) -> dict:
     """One decision_metrics_json object (shape of the worked samples, plus secondary counts)."""
     objective = req["objective"]
-    return {
+    entry = {
         "ad_variant_id": opt.ad_id,
         "scope": {"scope_id": opt.scope_id},
         "spend_usd": as_number(opt.spend),
@@ -207,3 +283,9 @@ def metric_entry(opt: Option, req: dict) -> dict:
             "meets_limit": opt.meets_limit,
         },
     }
+    if opt.sec_bound:  # a pending audit the client bounded: report the rate its rule uses, and both bounds
+        sb = opt.sec_bound
+        entry["secondary"]["value"] = sb["rule_rate_pct"]
+        entry["secondary"]["best_case_pct"] = sb["best_rate_pct"]
+        entry["secondary"]["worst_case_pct"] = sb["worst_rate_pct"]
+    return entry

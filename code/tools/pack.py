@@ -109,7 +109,11 @@ def option_row(ds, req: dict, opt: Option, alloc) -> dict:
         "event_shares_pct": event_shares(counts),
         "secondary_headroom": headroom(opt, req),
         "pending": pending_info(req, opt),
+        "outcome_count_status": ("settled_zero" if opt.outcomes == 0 else "settled" if opt.outcomes
+                                 else "pending" if opt.primary_status == V.PENDING else "unavailable"),
     }
+    if opt.sec_bound:  # client-stated counts for a pending audit: best and worst case, and what it can absorb
+        row["secondary_bound"] = opt.sec_bound
     if opt.outcomes:
         row["cost_per_outcome_usd"] = _r(opt.spend / opt.outcomes)
         row["outcomes_per_100_usd"] = _r(100 * opt.outcomes / opt.spend) if opt.spend else None

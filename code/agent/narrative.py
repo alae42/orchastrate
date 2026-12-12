@@ -104,7 +104,7 @@ def build_pack(rc, req: dict, spec, options, alloc, tc, scopes: list[dict] | Non
          if g.get(k) not in (None, "")}
         for g in ((cons_notes or {}).get("gates") or [])
     ]
-    compact_cons = {k: v for k, v in (cons_notes or {}).items() if k in ("groups", "quotes", "excluded", "warnings") and v}
+    compact_cons = {k: v for k, v in (cons_notes or {}).items() if k in ("groups", "quotes", "menu", "excluded", "warnings") and v}
     pack = {
         "request": {k: req.get(k) for k in ("case_id", "question", "objective", "success_event", "budget_usd", "as_of",
                                             "decision_deadline", "secondary_metric", "secondary_operator",
