@@ -95,10 +95,12 @@ def write_usage_report(run_id: str) -> Path:
         lines += t2
     else:
         lines += ["No model calls: this run used `--no-llm` (deterministic safety-net mode).", ""]
-    lines += ["", "## One-time creative description pass (vision, cached in `cache/creatives.json`)", ""]
+    lines += ["", "## One-time media passes (cached in `cache/creatives.json` and `cache/rule_checks.json`)", ""]
     if vision:
         t, tot = _table(vision, ("provider", "model", "role"))
-        lines += t + ["", f"Run once for all {len(vision)} media descriptions; reused by every request, so it is not repeated per run.", ""]
+        n_desc = sum(1 for r in vision if str(r.get("role", "")).startswith("describe_"))
+        n_rc = sum(1 for r in vision if r.get("role") == "rule_check")
+        lines += t + ["", f"Run once ({n_desc} media descriptions, {n_rc} rule-check calls); cached and reused by every request.", ""]
     else:
         lines += ["Not run yet.", ""]
     lines += ["## Evaluator LLM judge (not part of producing output.csv)", ""]

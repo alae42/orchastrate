@@ -20,16 +20,29 @@ _JSON_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 
 
 def missing_keys(roles: tuple[str, ...] = ("text",)) -> list[str]:
-    """Key and model variables a run needs: every provider listed for the text roles (and the judge)."""
+    """Key and model variables a run needs: each requested role must have at least one configured
+    (provider, model) entry with its API key set (optional fallbacks without keys do not block)."""
+    role_names = []
+    if "text" in roles:
+        role_names.extend(["spec", "gate", "narrative"])
+    if "judge" in roles:
+        role_names.append("judge")
     missing = []
-    for role in ["spec", "gate", "narrative"] + (["judge"] if "judge" in roles else []):
+    for role in role_names:
+        role_missing = []
+        ready = False
         for provider, model in config.role_models(role):
-            missing.append(config.PROVIDER_KEY_VAR.get(provider, f"{provider.upper()}_API_KEY"))
-            if not config.has_key(missing[-1]):
+            key_var = config.PROVIDER_KEY_VAR.get(provider, f"{provider.upper()}_API_KEY")
+            if not config.has_key(key_var):
+                role_missing.append(key_var)
                 continue
-            missing.pop()
             if not model:
-                missing.append(f"{provider.upper()}_MODEL")
+                role_missing.append(f"{provider.upper()}_MODEL")
+                continue
+            ready = True
+            break
+        if not ready:
+            missing.extend(role_missing[:1])
     return list(dict.fromkeys(missing))
 
 
@@ -118,7 +131,7 @@ class LLMClient:
                 if not key:
                     raise LLMError(f"{key_var} is not set")
                 self._clients[provider] = OpenAI(api_key=key, base_url=config.base_url_for_provider(provider),
-                                                 timeout=120.0, max_retries=0)
+                                                 timeout=240.0, max_retries=0)
             return self._clients[provider]
 
     def model_for_role(self, role: str) -> tuple[str, str]:
@@ -176,7 +189,7 @@ class LLMClient:
                 if kind == "exhausted":
                     raise QuotaExhausted(f"{provider}:{model} quota or balance used up") from None
                 if kind == "fatal":
-                    raise
+                    raise ProviderCallFailed(f"{provider} call failed: {safe_error(exc)}") from None
                 last_exc = exc
                 if not isinstance(exc, RateLimitError) and attempt >= 6:
                     break  # an outage: give up after 6 tries; a per-minute limit: keep waiting
@@ -298,6 +311,9 @@ class LLMClient:
                     obj = parse_json_text(content)
                     return (validator(obj) if validator else obj), usages, content, tool_log
                 except Exception as exc:
+                    if msg.get("_finish_reason") == "length" and max_tokens < 64000:
+                        max_tokens = min(max_tokens * 2, 64000)
+                        continue
                     msgs = msgs + [{"role": "assistant", "content": content[:6000]},
                                    {"role": "user", "content": f"That was not valid JSON for the schema ({str(exc)[:800]}). "
                                                                "Return the JSON object only."}]
@@ -319,7 +335,8 @@ class LLMClient:
                 tool_log.append({"name": name, "args": args})
                 msgs.append({"role": "tool", "tool_call_id": c["id"],
                              "content": json.dumps(result, ensure_ascii=False, default=str)[:12000]})
-        # final answer without tools, JSON mode
-        msgs = msgs + [{"role": "user", "content": "Now return the final JSON object only."}]
+        # final answer without tools, JSON mode (avoid two consecutive user messages)
+        if not msgs or msgs[-1].get("role") != "user":
+            msgs = msgs + [{"role": "user", "content": "Now return the final JSON object only."}]
         obj, more, raw = self.chat_json(role, msgs, validator=validator, case_id=case_id, max_tokens=max_tokens)
         return obj, usages + more, raw, tool_log

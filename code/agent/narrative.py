@@ -21,7 +21,16 @@ from tools.registry import TOOLS, openai_tool_specs
 
 _ASK_COMPARE = re.compile(r"\b(test|comparison|compare|arm|arms|experiment|A/B|split)\b", re.I)
 _ASK_CREATIVE = re.compile(r"\b(creative|opening|edit|copy|cut|caption|headline|brief|idea|timestamp|line|framing|still|image|video|concept)\b", re.I)
-_NARRATIVE_TOOLS = ["get_delivery", "get_ab_test", "get_video_segments", "inspect_creative", "get_ad_limits", "calc"]
+_NARRATIVE_TOOLS = ["get_case_scopes", "get_delivery", "get_ab_test", "get_video_segments", "inspect_creative", "get_ad_limits", "calc"]
+
+
+def _date_numbers(req: dict) -> set[float]:
+    acc: set[float] = set()
+    for k in ("as_of", "decision_deadline"):
+        for part in (req.get(k) or "").split("-"):
+            if part.isdigit():
+                acc.add(float(int(part)))
+    return acc
 
 
 def wants(spec, req: dict) -> dict:
@@ -36,12 +45,14 @@ def wants(spec, req: dict) -> dict:
             "creative": bool(_ASK_CREATIVE.search(q))}
 
 
-def build_pack(rc, req: dict, spec, options, alloc, tc) -> dict:
+def build_pack(rc, req: dict, spec, options, alloc, tc, scopes: list[dict] | None = None,
+               limits: list[dict] | None = None, cons_notes: dict | None = None) -> dict:
     ds = rc.ds
     brief = ds.brief_for(req["campaign_id"])
     comp_ids = case_comparisons(ds, req)
     if spec is not None:
-        comp_ids = sorted(set(comp_ids) | set(spec.referenced.comparisons), key=lambda c: int(c.split("_")[1]))
+        from data.loader import id_num
+        comp_ids = sorted(set(comp_ids) | set(spec.referenced.comparisons), key=id_num)
     comparisons = [tc.call("get_ab_test", comparison_id=c) for c in comp_ids[:6]]
 
     ref_dels = list(spec.referenced.deliveries) if spec is not None else re.findall(r"delivery_\d+", req["question"])
@@ -71,13 +82,29 @@ def build_pack(rc, req: dict, spec, options, alloc, tc) -> dict:
         c = tc.call("inspect_creative", ad_id=ad)
         for m in c.get("media", []):
             if isinstance(m.get("description"), (dict, list)):
-                m["description"] = json.dumps(m["description"], ensure_ascii=False)[:1800]
+                m["description"] = json.dumps(m["description"], ensure_ascii=False)[:3500]
             elif isinstance(m.get("description"), str):
-                m["description"] = m["description"][:1800]
+                m["description"] = m["description"][:3500]
         creatives[ad] = c
 
     tests = feasibility.assess_all(spec.test, float(alloc.unallocated)) if spec is not None and spec.test.options else []
     want = wants(spec, req)
+    compact_scopes = [
+        {k: s.get(k) for k in ("scope_id", "region", "audience", "platform", "channel", "language", "eligible", "max_spend_usd")
+         if s.get(k) is not None}
+        for s in (scopes or ds.scopes_by_case.get(req["case_id"], []))
+    ]
+    compact_limits = [
+        {k: l.get(k) for k in ("limit_id", "scope_id", "ad_id", "max_spend_usd", "effective_on", "state", "reason")
+         if l.get(k) not in (None, "")}
+        for l in (limits or [])
+    ]
+    compact_gates = [
+        {k: g.get(k) for k in ("ad_id", "scope_id", "source", "requirement", "compliant", "evidence", "reference", "visual_check")
+         if g.get(k) not in (None, "")}
+        for g in ((cons_notes or {}).get("gates") or [])
+    ]
+    compact_cons = {k: v for k, v in (cons_notes or {}).items() if k in ("groups", "quotes", "excluded", "warnings") and v}
     pack = {
         "request": {k: req.get(k) for k in ("case_id", "question", "objective", "success_event", "budget_usd", "as_of",
                                             "decision_deadline", "secondary_metric", "secondary_operator",
@@ -86,6 +113,10 @@ def build_pack(rc, req: dict, spec, options, alloc, tc) -> dict:
         "wants": want,
         "spec": ({"task_types": spec.task_types, "sub_questions": spec.sub_questions, "extra_outputs": spec.extra_outputs,
                   "notes": spec.notes, "booking_mode": spec.booking.mode} if spec is not None else None),
+        "scopes": compact_scopes,
+        "limits": compact_limits,
+        "gates": compact_gates,
+        "constraints": compact_cons,
         "allocation": {"allocations": alloc.allocations, "unallocated_usd": alloc.unallocated, "mode": alloc.mode,
                        "fill_steps": alloc.steps},
         "funded_totals": P.funded_totals(req, options, alloc),
@@ -96,11 +127,12 @@ def build_pack(rc, req: dict, spec, options, alloc, tc) -> dict:
         "referenced_deliveries": referenced,
         "tests": tests,
     }
-    return pack
+    return {k: v for k, v in pack.items() if v not in (None, [], {}) or k in ("request", "wants", "allocation", "options")}
 
 
-def write_narrative(rc, req: dict, spec, options, alloc, tc) -> tuple[dict, dict]:
-    pack = build_pack(rc, req, spec, options, alloc, tc)
+def write_narrative(rc, req: dict, spec, options, alloc, tc, scopes: list[dict] | None = None,
+                    limits: list[dict] | None = None, cons_notes: dict | None = None) -> tuple[dict, dict]:
+    pack = build_pack(rc, req, spec, options, alloc, tc, scopes=scopes, limits=limits, cons_notes=cons_notes)
     messages = [{"role": "system", "content": load_prompt("_system")},
                 {"role": "user", "content": load_prompt("write_plan") + "\n\nINPUT:\n" +
                  json.dumps(pack, ensure_ascii=False, separators=(",", ":"), default=str)}]
@@ -119,7 +151,7 @@ def write_narrative(rc, req: dict, spec, options, alloc, tc) -> tuple[dict, dict
         "narrative", messages, openai_tool_specs(_NARRATIVE_TOOLS), run_tool,
         validator=NarrativeOut.model_validate, case_id=req["case_id"], max_rounds=4, max_tokens=16000)
     tool_numbers = collect_numbers(tool_results, set())
-    accepted = with_roundings(collect_numbers(pack, set()) | tool_numbers | {0.0, 1.0, 2.0, 100.0})
+    accepted = with_roundings(collect_numbers(pack, set()) | tool_numbers | _date_numbers(req) | {0.0, 1.0, 2.0, 100.0})
     check = {"untraced_before": _untraced_numbers(obj, accepted)}
     if check["untraced_before"]:
         # Self-check: every number must come from the evidence. One repair round, kept only if it helps.
@@ -140,7 +172,7 @@ def write_narrative(rc, req: dict, spec, options, alloc, tc) -> tuple[dict, dict
             check["repair_error"] = type(exc).__name__
     narrative = finalize(rc.ds, req, spec, obj, pack, alloc)
     return narrative, {"pack_chars": len(messages[1]["content"]), "raw": raw, "parsed": obj.model_dump(),
-                       "tool_calls": tool_log, "usage": usage, "wants": pack["wants"], "tests": pack["tests"],
+                       "tool_calls": tool_log, "usage": usage, "wants": pack["wants"], "tests": pack.get("tests") or [],
                        "pack": pack, "tool_numbers": sorted(tool_numbers), "number_check": check}
 
 
@@ -151,12 +183,21 @@ def _untraced_numbers(out: NarrativeOut, accepted: set) -> list[float]:
 
 def finalize(ds, req: dict, spec, out: NarrativeOut, pack: dict, alloc) -> dict:
     want = pack["wants"]
-    tests = pack["tests"]
+    tests = pack.get("tests") or []
     comps = []
     extra = [{"source_id": e.source_id, "detail": e.detail} for e in out.extra_evidence]
+    # Cite separate safety/routing audit reports when options carry extra secondary metrics
+    # referenced in the question (e.g. live-mode misrouting review alongside a first-attempt floor).
+    q_low = (req.get("question") or "").lower()
+    if any(k in q_low for k in ("live-mode", "separate", "both safety")):
+        for o in pack.get("options") or []:
+            for ex in o.get("extra_secondary_metrics") or []:
+                extra.append({"source_id": ex["report_id"], "detail": None})
     if want["comparisons"]:
         for c in out.comparisons:
             if c.status == "analyzed":
+                if not want.get("analyzed"):
+                    continue
                 rows = V.visible_ab_rows(ds, c.comparison_id, req["as_of"]) if c.comparison_id else []
                 if not rows:
                     continue
@@ -169,6 +210,8 @@ def finalize(ds, req: dict, spec, out: NarrativeOut, pack: dict, alloc) -> dict:
                 for r in rows:
                     extra.append({"source_id": r["delivery_id"], "detail": E.delivery_detail(ds, r["delivery_id"])})
             else:
+                if not want.get("proposed"):
+                    continue
                 item = {"status": "proposed", "comparison_id": None, "arms": list(c.arms), "varied": list(c.varied),
                         "held_fixed": list(c.held_fixed)}
                 t = _pick_test(tests, c.test_option)
@@ -217,7 +260,12 @@ def _pick_test(tests: list[dict], name: str | None) -> dict | None:
     if not tests:
         return None
     if name:
+        low = name.strip().lower()
         for t in tests:
-            if t.get("name") == name:
+            if (t.get("name") or "").strip().lower() == low:
+                return t
+        for t in tests:
+            tname = (t.get("name") or "").strip().lower()
+            if tname and (tname in low or low in tname):
                 return t
     return tests[0]

@@ -13,12 +13,16 @@ from tools.metrics import case_options, metric_entry
 
 def _golden_rows() -> dict:
     path = config.DATASET_DIR / "sample_output.csv"
+    if not path.exists():
+        return {}
     with open(path, encoding="utf-8", newline="") as fh:
         return {r["case_id"]: r for r in csv.DictReader(fh)}
 
 
 GOLDEN = _golden_rows()
 SAMPLE_IDS = list(GOLDEN)
+
+pytestmark = pytest.mark.skipif(not GOLDEN, reason="dataset/sample_output.csv not present")
 
 
 def _close(a, b) -> bool:

@@ -74,15 +74,18 @@ def run_case(rc: RunContext, case_id: str) -> tuple[dict, dict]:
     # 1. retrieval (logged tool calls)
     tc.call("get_brief", campaign_id=req["campaign_id"])
     scopes = tc.call("get_case_scopes", case_id=case_id)
+    limits = []
+    for s in scopes:
+        limits.extend(tc.call("get_ad_limits", scope_id=s["scope_id"]))
 
     # 2. request spec (LLM) -> constraints; empty without the LLM
-    spec, cons, unit_values, incentive = None, Constraints(), {}, None
+    spec, cons, cons_notes, unit_values, incentive = None, Constraints(), None, {}, None
     if rc.use_llm and rc.llm is not None:
         try:
-            from agent.spec import extract_spec, spec_to_constraints  # noqa: WPS433 (lazy: needs LLM deps)
-            spec, spec_trace = extract_spec(rc, req, tc, scopes)
+            from agent.spec import extract_spec  # noqa: WPS433 (lazy: needs LLM deps)
+            spec, spec_trace = extract_spec(rc, req, tc, scopes, limits=limits)
             trace["spec"] = spec_trace
-            unit_values, incentive = spec_unit_values(spec, req)
+            unit_values, incentive = spec_unit_values(spec, req, ds=ds)
         except Exception as exc:  # fall back to plain rules for this case
             trace["spec"] = {"error": f"{type(exc).__name__}: {exc}", "traceback": traceback.format_exc(limit=3)}
             spec = None
@@ -91,9 +94,6 @@ def run_case(rc: RunContext, case_id: str) -> tuple[dict, dict]:
     options = case_options(ds, req, unit_values, incentive)
     tc.calls.append({"name": "query_performance", "args": {"case_id": case_id, "as_of": req["as_of"]},
                      "result_ids": sorted({d["delivery_id"] for o in options for d in o.deliveries}), "ms": 0})
-    for s in scopes:
-        if s["eligible"] == 1:
-            tc.call("get_ad_limits", scope_id=s["scope_id"])
 
     if spec is not None:
         try:
@@ -103,7 +103,7 @@ def run_case(rc: RunContext, case_id: str) -> tuple[dict, dict]:
             trace["gates"] = cons_notes.get("gates", [])
         except Exception as exc:
             trace["constraints"] = {"error": f"{type(exc).__name__}: {exc}"}
-            cons = Constraints()
+            cons, cons_notes = Constraints(), None
 
     # 4. allocation (code)
     alloc = allocate(ds, req, options, cons)
@@ -116,28 +116,32 @@ def run_case(rc: RunContext, case_id: str) -> tuple[dict, dict]:
     if rc.use_llm and rc.llm is not None:
         try:
             from agent.narrative import write_narrative
-            narrative, nar_trace = write_narrative(rc, req, spec, options, alloc, tc)
+            narrative, nar_trace = write_narrative(rc, req, spec, options, alloc, tc,
+                                                   scopes=scopes, limits=limits, cons_notes=cons_notes)
             trace["narrative"] = nar_trace
         except Exception as exc:
             trace["narrative"] = {"error": f"{type(exc).__name__}: {exc}", "traceback": traceback.format_exc(limit=3)}
             narrative = None
 
+    durs = video_durations(rc, req)
     row = assemble_row(ds, req, options, alloc, narrative)
-    errors = validate_row(ds, req, row, options, alloc, video_durations(rc, req))
+    errors = validate_row(ds, req, row, options, alloc, durs, cons=cons)
     if errors and narrative is not None:
         trace["validation"]["narrative_errors"] = errors
-        narrative = _drop_bad_parts(ds, req, narrative, errors)
+        narrative = _drop_bad_parts(ds, req, narrative, errors, video_durations=durs)
         row = assemble_row(ds, req, options, alloc, narrative)
-        errors = validate_row(ds, req, row, options, alloc, video_durations(rc, req))
+        errors = validate_row(ds, req, row, options, alloc, durs, cons=cons)
         trace["validation"]["repairs"] += 1
         if errors:
             row = assemble_row(ds, req, options, alloc, None)
-            errors = validate_row(ds, req, row, options, alloc)
+            errors = validate_row(ds, req, row, options, alloc, cons=cons)
             trace["validation"]["fallback_used"] = True
             trace["validation"]["fallback_reason"] = "narrative failed validation"
     elif narrative is None and rc.use_llm:
         trace["validation"]["fallback_used"] = True
         trace["validation"]["fallback_reason"] = "narrative unavailable"
+    if rc.llm is not None and hasattr(rc.llm, "models_used"):
+        trace["models"] = rc.llm.models_used()
     trace["validation"]["errors"] = errors
     trace["row"] = row
     trace["usage"] = _usage_total(trace)
@@ -145,26 +149,27 @@ def run_case(rc: RunContext, case_id: str) -> tuple[dict, dict]:
     return row, trace
 
 
-def spec_unit_values(spec, req: dict) -> tuple[dict, float | None]:
-    """Contribution value per qualifying outcome when the request column is empty."""
+def spec_unit_values(spec, req: dict, ds: Dataset | None = None) -> tuple[dict, float | None]:
+    """Contribution value per qualifying outcome when the request column is empty.
+    Returns ({ad_id or None: (value_usd, before_incentive)}, incentive_usd)."""
     if spec is None:
         return {}, None
+    from data.loader import id_num
     values: dict = {}
     for uv in getattr(spec, "unit_values", None) or []:
         eff = uv.effective_on
         if eff and eff > req["as_of"]:
             continue
+        lim = ds.limits.get(uv.source) if (ds is not None and (uv.source or "").startswith("ad-limit_")) else None
+        rank = (eff or "", (lim or {}).get("reported_on") or "", id_num(uv.source) if lim is not None else -1)
         key = uv.ad_id or None
         prev = values.get(key)
-        if prev is None or (eff or "") >= prev[1]:
-            values[key] = (uv.value_usd, eff or "", uv.before_incentive)
-    out = {k: v[0] for k, v in values.items()}
+        if prev is None or rank >= prev[1]:
+            values[key] = (uv.value_usd, rank, bool(uv.before_incentive))
+    out = {k: (v[0], v[2]) for k, v in values.items()}
     incentive = getattr(spec, "incentive_per_outcome_usd", None)
     if req.get("incentive_cost_usd") is not None:
         incentive = req["incentive_cost_usd"]
-    # values stated after the incentive is already deducted must not be reduced twice
-    if incentive is not None and values and all(not v[2] for v in values.values()):
-        incentive = 0.0
     return out, incentive
 
 
@@ -180,7 +185,17 @@ def video_durations(rc: RunContext, req: dict) -> dict:
     return out
 
 
-def _drop_bad_parts(ds, req, narrative: dict, errors: list[str]) -> dict:
+def _timestamp_ok(cr: dict, video_durations: dict | None) -> bool:
+    from agent.validate import _TS_WINDOW, stamp_seconds
+    ad = cr.get("ad_variant_id")
+    ref = cr.get("reference") or ""
+    if not video_durations or ad not in video_durations or not _TS_WINDOW.match(ref):
+        return True
+    dur = video_durations[ad]
+    return not dur or all(sec <= dur + 0.5 for sec in stamp_seconds(ref))
+
+
+def _drop_bad_parts(ds, req, narrative: dict, errors: list[str], video_durations: dict | None = None) -> dict:
     """Keep narrative parts that validate; drop the rest (the template fills the rationale)."""
     from agent.validate import ref_visible
     nar = dict(narrative)
@@ -191,7 +206,8 @@ def _drop_bad_parts(ds, req, narrative: dict, errors: list[str]) -> dict:
         nar["creative_recommendations"] = [c for c in nar.get("creative_recommendations") or []
                                            if (c.get("ad_variant_id") is None or c.get("ad_variant_id") in ds.ads)
                                            and (c.get("element") or "").strip() and (c.get("proposed_change") or "").strip()
-                                           and not (c.get("source_id") and ref_visible(ds, req, c["source_id"]))]
+                                           and not (c.get("source_id") and ref_visible(ds, req, c["source_id"]))
+                                           and _timestamp_ok(c, video_durations)]
     if any("rationale" in e for e in errors):
         nar["rationale"] = None
     return nar
@@ -203,7 +219,8 @@ def _comparison_ok(ds, req, c: dict) -> bool:
     if c.get("status") == "analyzed":
         rows = V.visible_ab_rows(ds, c.get("comparison_id"), req["as_of"]) if c.get("comparison_id") else []
         arm_ids = {r["arm_id"] for r in rows}
-        return bool(rows) and all(a in arm_ids for a in c.get("arms") or []) and bool((c.get("finding") or "").strip())
+        arms = c.get("arms") or []
+        return bool(rows) and bool(arms) and all(a in arm_ids for a in arms) and bool((c.get("finding") or "").strip())
     return False
 
 

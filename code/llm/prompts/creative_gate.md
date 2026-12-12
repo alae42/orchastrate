@@ -9,8 +9,11 @@ saw in this placement (from the first to the last reported segment; it can start
 When the rule says only part of an image is shown (for example the top 76% of its height),
 judge only that part: anything outside it is not seen in this placement.
 `visual_check` (when present) is the answer of a vision model that looked at this ad's actual
-media and was asked this exact rule. When it is a clear "true" or "false", follow it unless the
-descriptions contradict it with a specific detail; say which you relied on in `evidence`.
+media and was asked this exact rule. Weigh it strongly alongside `creative` (ad copy, CTA,
+copy_script, and media descriptions): follow a clear "true" or "false" unless a specific verifiable
+detail in the descriptions, copy, or CTA contradicts it, and say which you relied on in `evidence`.
+When a rule requires a message, concept, or breakdown in the artwork, explicit on-image headline or
+subheadline text stating it counts even if an illustrative UI card below shows a single example metric.
 If `visual_check.crop` is set (for example "top 76%"), that check looked at exactly the cropped
 render the rule allows, while the media descriptions describe the full, uncropped file. A detail
 found only in a description (such as text near the bottom edge) may lie outside the crop and is

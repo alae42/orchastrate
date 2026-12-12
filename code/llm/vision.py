@@ -6,6 +6,7 @@ upload path fails, frames sampled every 0.5 s with OpenCV are sent as labelled i
 from __future__ import annotations
 
 import json
+import math
 import time
 from pathlib import Path
 
@@ -45,7 +46,7 @@ def sample_frames(path: Path, every_s: float = 0.5, max_frames: int = 80,
         stop = min(end_s, total / fps) if (end_s is not None and total and fps) else (end_s if end_s is not None else (total / fps if total and fps else None))
         span = (stop - start_s) if stop is not None else None
         if span:  # spread at most max_frames over the span, not just its first max_frames * every_s
-            every_s = max(every_s, round(span / max_frames, 2))
+            every_s = max(every_s, math.ceil(span / max_frames * 100) / 100)
         t = start_s
         while len(out) < max_frames and (stop is None or t <= stop + 1e-6):
             cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
@@ -134,7 +135,7 @@ class VisionClient:
                     break
                 time.sleep(delay)
                 delay = min(delay * 2, 120)
-        if http_status(last) in (500, 502, 503, 504) and self._next_model("overloaded on every retry"):
+        if (http_status(last) in (500, 502, 503, 504) or "timeout" in type(last).__name__.lower()) and self._next_model("overloaded on every retry"):
             return self._generate(contents, attempts)
         raise ProviderCallFailed(f"vision call failed: {safe_error(last)}")
 

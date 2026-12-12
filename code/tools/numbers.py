@@ -32,7 +32,10 @@ def collect_numbers(obj, acc: set) -> set:
     if isinstance(obj, bool) or obj is None:
         return acc
     if isinstance(obj, (int, float)):
-        acc.add(round(float(obj), 2))
+        val = round(float(obj), 2)
+        acc.add(val)
+        if val < 0:
+            acc.add(abs(val))
     elif isinstance(obj, str):
         for n in numbers_in(obj):
             acc.add(round(n, 2))

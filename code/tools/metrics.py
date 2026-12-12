@@ -104,7 +104,7 @@ def _primary(opt: Option, objective: str) -> None:
 
 
 def build_option(ds: Dataset, req: dict, scope_id: str, ad_id: str, deliveries: list[dict],
-                 unit_value: float | None = None, incentive: float | None = None) -> Option:
+                 unit_value: float | tuple[float, bool] | None = None, incentive: float | None = None) -> Option:
     as_of = req["as_of"]
     opt = Option(case_id=req["case_id"], ad_id=ad_id, scope_id=scope_id, deliveries=deliveries,
                  ad_source=ds.ads.get(ad_id, {}).get("ad_source", "campaign"))
@@ -143,9 +143,18 @@ def build_option(ds: Dataset, req: dict, scope_id: str, ad_id: str, deliveries: 
     else:
         opt.sec_status = V.UNAVAILABLE
 
-    opt.unit_value = unit_value if unit_value is not None else req.get("outcome_value_usd")
-    inc = incentive if incentive is not None else req.get("incentive_cost_usd")
-    opt.incentive = float(inc) if inc is not None else 0.0
+    before_incentive = True
+    if isinstance(unit_value, tuple):
+        uv_val, before_incentive = unit_value[0], bool(unit_value[1])
+    else:
+        uv_val = unit_value
+    req_uv = req.get("outcome_value_usd")
+    opt.unit_value = req_uv if req_uv is not None else uv_val
+    inc = req.get("incentive_cost_usd") if req.get("incentive_cost_usd") is not None else incentive
+    if req_uv is None and uv_val is not None and not before_incentive:
+        opt.incentive = 0.0
+    else:
+        opt.incentive = float(inc) if inc is not None else 0.0
     _primary(opt, req["objective"])
     return opt
 

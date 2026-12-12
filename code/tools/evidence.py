@@ -238,15 +238,15 @@ def default_detail(ds: Dataset, req: dict, source_id: str) -> str:
 
 def ms_to_stamp(ms: int | float) -> str:
     """6500 -> '00:06.5'; 4000 -> '00:04'. Minutes and seconds, trailing .0 dropped."""
-    total = float(ms) / 1000.0
+    total = round(float(ms) / 1000.0, 1)
     minutes = int(total // 60)
-    seconds = total - minutes * 60
+    seconds = round(total - minutes * 60, 1)
+    if seconds >= 60.0:
+        minutes += 1
+        seconds = 0.0
     if abs(seconds - round(seconds)) < 1e-9:
         return f"{minutes:02d}:{int(round(seconds)):02d}"
-    sec_txt = f"{seconds:04.1f}"
-    if seconds < 10:
-        sec_txt = "0" + f"{seconds:.1f}"
-    return f"{minutes:02d}:{sec_txt}"
+    return f"{minutes:02d}:{seconds:04.1f}"
 
 
 def ms_range(start_ms, end_ms) -> str:

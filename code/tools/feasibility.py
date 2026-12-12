@@ -54,14 +54,15 @@ def assess(option, available_for_test: float, result_needed_by: str | None = Non
             out["delivery_days"] = math.ceil(option.needed_per_arm / float(option.per_arm_per_day) - 1e-9)
     if option.start_date:
         out["start_date"] = option.start_date
-        days = out.get("delivery_days", 0) + int(option.review_days or 0)
         if option.review_days is not None:
             out["review_days"] = int(option.review_days)
-        try:
-            start = dt.date.fromisoformat(option.start_date[:10])
-            out["result_date"] = (start + dt.timedelta(days=days)).isoformat()
-        except ValueError:
-            pass
+        if option.needed_per_arm is None or "delivery_days" in out:
+            days = out.get("delivery_days", 0) + int(option.review_days or 0)
+            try:
+                start = dt.date.fromisoformat(option.start_date[:10])
+                out["result_date"] = (start + dt.timedelta(days=days)).isoformat()
+            except ValueError:
+                pass
     if result_needed_by and out.get("result_date"):
         out["result_needed_by"] = result_needed_by
         out["fits_deadline"] = out["result_date"] <= result_needed_by

@@ -1,7 +1,7 @@
-Task: you are reviewing a junior analyst's campaign plan. Judge only the written parts
-(rationale, comparisons, creative recommendations) against the client's question and the facts
-provided. The allocation numbers were computed by code and are correct by construction; check
-that the text explains them truthfully.
+Task: you are reviewing a junior analyst's campaign plan. Judge the written parts (rationale,
+comparisons, creative recommendations) AND whether the plan honors every rule in the client's
+question and active limits against the facts provided. Check that every claim, number, creative
+detail, pending date, and comparison finding is truthful and supported by the evidence.
 
 Score 1-5:
 5 = answers every part of the question, every claim is supported by the facts, clear and concise.

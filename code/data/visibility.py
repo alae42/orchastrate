@@ -19,7 +19,14 @@ UNAVAILABLE = "unavailable"
 
 
 def visible(date_value: str | None, as_of: str) -> bool:
-    return date_value is not None and str(date_value) <= as_of
+    return bool(date_value) and str(date_value) <= as_of
+
+
+def is_operational_outcome(row: dict) -> bool:
+    """True for non-authoritative operational dashboard exports / placeholders that must not
+    override a signed qualifying outcome reconciliation."""
+    md = (row.get("measurement_definition") or "").lower()
+    return "operational dashboard export" in md or "dashboard placeholder" in md
 
 
 def visible_deliveries(ds: Dataset, scope_id: str, as_of: str) -> list[dict]:
@@ -35,12 +42,36 @@ def _latest(rows: list[dict], id_field: str) -> dict | None:
 def latest_outcome(ds: Dataset, delivery_id: str, event: str, as_of: str) -> tuple[dict | None, str]:
     rows = [r for r in ds.outcomes_by_delivery.get(delivery_id, [])
             if r["event"] == event and visible(r["reported_on"], as_of)]
-    row = _latest(rows, "report_id")
+    authoritative = [r for r in rows if not is_operational_outcome(r)]
+    row = _latest(authoritative or rows, "report_id")
     if row is None:
         return None, UNAVAILABLE
     if row["count"] is None:
         return row, PENDING
     return row, CONFIRMED
+
+
+def operational_outcomes(ds: Dataset, delivery_id: str, event: str, as_of: str) -> list[dict]:
+    """Visible operational dashboard exports for (delivery, event): informational context only."""
+    return sorted(
+        [r for r in ds.outcomes_by_delivery.get(delivery_id, [])
+         if r["event"] == event and visible(r["reported_on"], as_of) and is_operational_outcome(r)],
+        key=lambda r: (r["reported_on"], id_num(r["report_id"])),
+    )
+
+
+def extra_secondary_reports(ds: Dataset, delivery_id: str, exclude_metric: str, as_of: str) -> list[dict]:
+    """Latest visible snapshot for every secondary metric on `delivery_id` other than `exclude_metric`."""
+    by_metric: dict[str, list[dict]] = {}
+    for r in ds.secondary_by_delivery.get(delivery_id, []):
+        if r["metric"] != exclude_metric and visible(r["reported_on"], as_of):
+            by_metric.setdefault(r["metric"], []).append(r)
+    out = []
+    for metric in sorted(by_metric):
+        row = _latest(by_metric[metric], "report_id")
+        if row is not None:
+            out.append(row)
+    return out
 
 
 def latest_secondary(ds: Dataset, delivery_id: str, metric: str, as_of: str) -> tuple[dict | None, str]:

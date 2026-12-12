@@ -56,7 +56,7 @@ def case_comparisons(ds, req: dict) -> list[str]:
     return sorted([c for c in ids if V.visible_ab_rows(ds, c, req["as_of"])], key=id_num)
 
 
-def spec_input(ds, req: dict, tc, scopes: list[dict]) -> dict:
+def spec_input(ds, req: dict, tc, scopes: list[dict], limits: list[dict] | None = None) -> dict:
     brief = ds.brief_for(req["campaign_id"])
     ads = {a["ad_id"]: a for a in ds.ads_by_campaign.get(req["campaign_id"], [])}
     for s in ds.scopes_by_case.get(req["case_id"], []):
@@ -66,16 +66,17 @@ def spec_input(ds, req: dict, tc, scopes: list[dict]) -> dict:
     for aid in re.findall(r"\bad_\d+\b", req["question"]):
         if aid in ds.ads:
             ads.setdefault(aid, ds.ads[aid])
-    limits = []
-    for s in scopes:
-        limits.extend(tc.call("get_ad_limits", scope_id=s["scope_id"]))
+    if limits is None:
+        limits = []
+        for s in scopes:
+            limits.extend(tc.call("get_ad_limits", scope_id=s["scope_id"]))
     comps = []
     for cid in case_comparisons(ds, req):
         rows = V.visible_ab_rows(ds, cid, req["as_of"])
         arms: dict = {}
         for r in rows:
             arms.setdefault(r["arm_id"], []).append(r["delivery_id"])
-        comps.append({"comparison_id": cid, "arms": arms, "changed_element": rows[0]["changed_element"][:300]})
+        comps.append({"comparison_id": cid, "arms": arms, "changed_element": (rows[0].get("changed_element") or "")[:300]})
     return _compact({
         "request": {k: req.get(k) for k in ("case_id", "campaign_id", "as_of", "decision_deadline", "budget_usd",
                                             "objective", "success_event", "outcome_value_usd", "incentive_cost_usd",
@@ -93,19 +94,19 @@ def spec_input(ds, req: dict, tc, scopes: list[dict]) -> dict:
     })
 
 
-def extract_spec(rc, req: dict, tc, scopes: list[dict]) -> tuple[RequestSpec, dict]:
-    payload = spec_input(rc.ds, req, tc, scopes)
+def extract_spec(rc, req: dict, tc, scopes: list[dict], limits: list[dict] | None = None) -> tuple[RequestSpec, dict]:
+    payload = spec_input(rc.ds, req, tc, scopes, limits=limits)
     messages = [{"role": "system", "content": load_prompt("_system")},
                 {"role": "user", "content": load_prompt("spec_extract") + "\n\nINPUT:\n" +
                  json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)}]
     spec, usage, raw = rc.llm.chat_json("spec", messages, validator=RequestSpec.model_validate,
                                         case_id=req["case_id"], max_tokens=32000)
     spec, notes = sanitize_spec(rc.ds, req, spec)
-    missed = unaccounted_amounts(req, spec)
+    missed = unaccounted_amounts(req, spec, scopes=scopes, limits=limits)
     review = {"unaccounted_amounts": [a for a, _ in missed]}
     if missed:
         # Self-check: a dollar amount the client wrote that the spec never uses is often a missed
-        # term (a per-arm test price, a fee, a signed quote). Ask once; keep the answer if it parses.
+        # term (a per-arm test price, a fee, a signed quote). Ask once; keep only if it improves coverage.
         listing = "\n".join(f"- ${a:g} (context: \"...{ctx}...\")" for a, ctx in missed)
         follow = messages + [{"role": "assistant", "content": raw[:8000]},
                              {"role": "user", "content": "These dollar amounts in the client's question are not used "
@@ -116,9 +117,12 @@ def extract_spec(rc, req: dict, tc, scopes: list[dict]) -> tuple[RequestSpec, di
             spec2, usage2, raw2 = rc.llm.chat_json("spec", follow, validator=RequestSpec.model_validate,
                                                    case_id=req["case_id"], max_tokens=32000, repairs=0)
             usage = usage + usage2
-            spec, notes2 = sanitize_spec(rc.ds, req, spec2)
-            raw, notes = raw2, notes + notes2
-            review["after"] = [a for a, _ in unaccounted_amounts(req, spec)]
+            spec2, notes2 = sanitize_spec(rc.ds, req, spec2)
+            after = [a for a, _ in unaccounted_amounts(req, spec2, scopes=scopes, limits=limits)]
+            review["after"] = after
+            if len(after) < len(missed):
+                spec, raw, notes = spec2, raw2, notes + notes2
+                review["adopted"] = True
         except Exception as exc:  # keep the first spec
             review["error"] = type(exc).__name__
     return spec, {"raw": raw, "parsed": spec.model_dump(), "sanity_notes": notes, "usage": usage,
@@ -128,8 +132,9 @@ def extract_spec(rc, req: dict, tc, scopes: list[dict]) -> tuple[RequestSpec, di
 _AMOUNT_RE = re.compile(r"(?<!per )\$\s?(\d[\d,]*(?:\.\d+)?)")  # "per $100" is a rate unit, not a term
 
 
-def unaccounted_amounts(req: dict, spec: RequestSpec) -> list[tuple[float, str]]:
-    """Dollar amounts in the question that the spec and the request columns do not use."""
+def unaccounted_amounts(req: dict, spec: RequestSpec, scopes: list[dict] | None = None,
+                        limits: list[dict] | None = None) -> list[tuple[float, str]]:
+    """Dollar amounts in the question that the spec, request columns, and visible caps do not use."""
     from tools.numbers import collect_numbers
     used = collect_numbers(spec.model_dump(exclude={"sub_questions", "extra_outputs", "notes"}), set())
     for k in ("budget_usd", "outcome_value_usd", "incentive_cost_usd"):
@@ -137,6 +142,12 @@ def unaccounted_amounts(req: dict, spec: RequestSpec) -> list[tuple[float, str]]
             used.add(round(float(req.get(k)), 2))
         except (TypeError, ValueError):
             pass
+    for s in scopes or []:
+        if s.get("max_spend_usd") is not None:
+            used.add(round(float(s["max_spend_usd"]), 2))
+    for lim in limits or []:
+        if lim.get("max_spend_usd") is not None:
+            used.add(round(float(lim["max_spend_usd"]), 2))
     q = req["question"]
     out, seen = [], set()
     for m in _AMOUNT_RE.finditer(q):
@@ -182,6 +193,11 @@ def sanitize_spec(ds, req: dict, spec: RequestSpec) -> tuple[RequestSpec, list[s
         if uv.ad_id and uv.ad_id not in ds.ads:
             uv.ad_id = None
         if lim is not None:
+            if V.visible(lim["effective_on"], req["as_of"]):
+                cur = V.limit_in_force(ds, lim["scope_id"], lim["ad_id"], req["as_of"])
+                if cur is not None and cur["limit_id"] != lim["limit_id"]:
+                    notes.append(f"dropped superseded unit value {uv.value_usd} ({uv.source})")
+                    continue
             uv.effective_on = lim["effective_on"]
             uv.ad_id = uv.ad_id or lim["ad_id"]
         else:
@@ -196,6 +212,11 @@ def sanitize_spec(ds, req: dict, spec: RequestSpec) -> tuple[RequestSpec, list[s
         if sc.amount_usd is None or sc.amount_usd < 0 or not any(abs(n - sc.amount_usd) < 1e-6 for n in _numbers_in(text)):
             notes.append(f"dropped shared cap {sc.amount_usd} ({sc.source}): amount not found in its source")
             continue
+        if lim is not None and V.visible(lim["effective_on"], req["as_of"]):
+            cur = V.limit_in_force(ds, lim["scope_id"], lim["ad_id"], req["as_of"])
+            if cur is not None and cur["limit_id"] != lim["limit_id"]:
+                notes.append(f"dropped superseded shared cap {sc.amount_usd} ({sc.source})")
+                continue
         sc.ad_ids = [a for a in sc.ad_ids if a in ds.ads]
         sc.scope_ids = [s for s in sc.scope_ids if s in case_scopes]
         sc.effective_on = lim["effective_on"] if lim is not None else _date_ok(sc.effective_on)
@@ -205,10 +226,35 @@ def sanitize_spec(ds, req: dict, spec: RequestSpec) -> tuple[RequestSpec, list[s
         caps.append(sc)
     spec.shared_caps = caps
 
-    spec.exclusions = [e for e in spec.exclusions if (e.ad_id is None or e.ad_id in ds.ads)
-                       and (e.scope_id is None or e.scope_id in case_scopes) and (e.ad_id or e.scope_id)]
-    spec.booking.quotes = [q for q in spec.booking.quotes if q.ad_id in ds.ads and q.amount_usd and q.amount_usd > 0
-                           and (q.scope_id is None or q.scope_id in case_scopes)]
+    clean_excl = []
+    for e in spec.exclusions:
+        if not ((e.ad_id is None or e.ad_id in ds.ads)
+                and (e.scope_id is None or e.scope_id in case_scopes) and (e.ad_id or e.scope_id)):
+            continue
+        if (e.source or "").startswith("ad-limit_"):
+            lim = ds.limits.get(e.source)
+            if lim is None or not V.visible(lim["reported_on"], req["as_of"]) or not V.visible(lim["effective_on"], req["as_of"]):
+                notes.append(f"dropped non-active limit exclusion ({e.source})")
+                continue
+            cur = V.limit_in_force(ds, lim["scope_id"], lim["ad_id"], req["as_of"])
+            if cur is None or cur["limit_id"] != lim["limit_id"]:
+                notes.append(f"dropped superseded limit exclusion ({e.source})")
+                continue
+        clean_excl.append(e)
+    spec.exclusions = clean_excl
+
+    clean_quotes = []
+    for q in spec.booking.quotes:
+        if not (q.ad_id in ds.ads and q.amount_usd and q.amount_usd > 0
+                and (q.scope_id is None or q.scope_id in case_scopes)):
+            continue
+        if not (q.source or "").startswith("ad-limit_"):
+            text, _lim = _source_text(ds, req, q.source)
+            if not any(abs(n - q.amount_usd) < 1e-6 for n in _numbers_in(text)):
+                notes.append(f"dropped quote {q.amount_usd} ({q.source}): amount not found in its source")
+                continue
+        clean_quotes.append(q)
+    spec.booking.quotes = clean_quotes
     if spec.booking.max_bookings is not None and spec.booking.max_bookings < 1:
         spec.booking.max_bookings = None
 
@@ -274,8 +320,12 @@ def spec_to_constraints(rc, req: dict, spec: RequestSpec, options, tc) -> tuple[
                 amount, src = float(q.amount_usd), q.source
                 cur = V.limit_in_force(ds, key[1], key[0], as_of)
                 if src.startswith("ad-limit_"):
-                    if cur is None:
+                    src_row = ds.limits.get(src)
+                    if cur is None or float(cur["max_spend_usd"]) <= 0:
                         notes["warnings"].append(f"quote {src} for {key[0]}@{key[1]} is not in force; skipped")
+                        continue
+                    if src_row is not None and not V.visible(src_row["effective_on"], as_of) and not _BOOKING_TEXT.search(cur.get("reason") or ""):
+                        notes["warnings"].append(f"future quote {src} for {key[0]}@{key[1]} ignored (in-force limit is not a booking quote)")
                         continue
                     if cur["limit_id"] != src or abs(float(cur["max_spend_usd"]) - amount) > 0.005:
                         notes["warnings"].append(f"quote for {key[0]}@{key[1]} replaced by in-force {cur['limit_id']} ${cur['max_spend_usd']:g}")

@@ -119,6 +119,21 @@ def option_row(ds, req: dict, opt: Option, alloc) -> dict:
         row["unit_value_usd"] = opt.unit_value
         row["incentive_usd"] = opt.incentive
         row["impact_if_one_outcome_reversed_usd"] = _r((opt.unit_value or 0) - (opt.incentive or 0))
+    extra_sec = []
+    op_reports = []
+    for d in opt.deliveries:
+        for r in V.extra_secondary_reports(ds, d["delivery_id"], req["secondary_metric"], req["as_of"]):
+            rate = _r(100 * r["numerator"] / r["denominator"]) if r["numerator"] is not None and r["denominator"] else None
+            extra_sec.append({"report_id": r["report_id"], "delivery_id": d["delivery_id"], "metric": r["metric"],
+                              "numerator": r["numerator"], "denominator": r["denominator"], "rate_pct": rate,
+                              "window_days": r["window_days"], "reported_on": r["reported_on"]})
+        for r in V.operational_outcomes(ds, d["delivery_id"], req["success_event"], req["as_of"]):
+            op_reports.append({"report_id": r["report_id"], "delivery_id": d["delivery_id"], "count": r["count"],
+                               "reported_on": r["reported_on"], "note": r.get("measurement_definition")})
+    if extra_sec:
+        row["extra_secondary_metrics"] = extra_sec
+    if op_reports:
+        row["operational_dashboard_exports"] = op_reports
     fc = alloc.forecasts.get(opt.key)
     if fc:
         row["block_forecast"] = fc
@@ -140,26 +155,63 @@ def funded_totals(req: dict, options: list[Option], alloc) -> dict:
             "allocated_usd": sum(a["amount"] for a in alloc.allocations)}
 
 
+_WINDOW_RE = re.compile(r"Reporting window (\d{4}-\d{2}-\d{2}) through (\d{4}-\d{2}-\d{2})", re.I)
+
+
+def _reporting_window(reports: list[dict]) -> str | None:
+    for r in reports:
+        m = _WINDOW_RE.search(r.get("measurement_definition") or "")
+        if m:
+            return f"{m.group(1)}..{m.group(2)}"
+    return None
+
+
 def comparability(ds, req: dict, delivery: dict, options: list[Option]) -> dict:
     """Checklist for a referenced or peer delivery against the client's case."""
     if not delivery or delivery.get("error"):
         return {}
-    events = [r["event"] for r in delivery.get("outcome_reports", [])]
-    same_event = req["success_event"] in events
+    out_reports = delivery.get("outcome_reports", [])
+    events = [r["event"] for r in out_reports]
+    same_event = any(r["event"] == req["success_event"] and r.get("status") == "confirmed" for r in out_reports)
     case_scope_ids = {s["scope_id"] for s in ds.scopes_by_case.get(req["case_id"], [])}
-    defs = [r.get("measurement_definition") for r in delivery.get("outcome_reports", []) if r.get("measurement_definition")]
+    defs = [r.get("measurement_definition") for r in out_reports if r.get("measurement_definition")]
+    incomplete_window = any("incomplete" in d.lower() for d in defs)
+    peer_window = _reporting_window(out_reports)
+    client_reports = [
+        r for o in options for d in o.deliveries
+        for r in ds.outcomes_by_delivery.get(d["delivery_id"], [])
+        if V.visible(r["reported_on"], req["as_of"])
+    ]
+    client_window = _reporting_window(client_reports)
+    same_window = (peer_window == client_window) if (peer_window and client_window) else None
     case_aud = {ds.scopes[s]["audience"] for s in case_scope_ids if s in ds.scopes and ds.scopes[s].get("eligible") == 1}
-    return {
+    same_aud = delivery.get("audience") in case_aud
+    if incomplete_window:
+        usable = "not usable (incomplete reporting window)"
+    elif same_event and same_aud and same_window is not False:
+        usable = "outcome benchmark"
+    elif delivery.get("ctr_pct") is not None and same_window is not False:
+        usable = "engagement reference only"
+    else:
+        usable = "not usable"
+    out = {
         "same_success_event": same_event,
         "events_reported": events,
         "measurement_definitions": defs,
         "in_case_scope": delivery.get("scope_id") in case_scope_ids,
         "scope_eligible": delivery.get("scope_eligible"),
-        "same_audience_as_eligible_scopes": delivery.get("audience") in case_aud,
+        "same_audience_as_eligible_scopes": same_aud,
         "peer_ad": delivery.get("ad_source") == "peer",
-        "usable_as": ("outcome benchmark" if same_event and delivery.get("ad_source") != "peer" and delivery.get("audience") in case_aud
-                      else "engagement reference only" if delivery.get("ctr_pct") is not None else "not usable"),
+        "incomplete_window": incomplete_window,
+        "usable_as": usable,
     }
+    if peer_window:
+        out["reporting_window"] = peer_window
+    if client_window:
+        out["client_reporting_window"] = client_window
+    if same_window is not None:
+        out["same_reporting_window"] = same_window
+    return out
 
 
 def relevant_ads(ds, req: dict, options: list[Option], alloc, spec, comparisons: list[dict]) -> list[str]:

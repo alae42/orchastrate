@@ -130,3 +130,73 @@ def test_case_46_reference_extract_not_outcome_benchmark():
     assert alloc_tuples(res) == [("ad_58", "scope_1082", 135)]
     d = get_delivery(ToolContext(ds, req), "delivery_1963")
     assert comparability(ds, req, d, case_options(ds, req))["usable_as"] != "outcome benchmark"
+
+
+def test_case_323_and_164_ignore_operational_dashboard_export():
+    # Signed seven-day reconciliation controls over newer operational 14-day dashboard export
+    ds = load_dataset()
+    opts_323 = case_options(ds, ds.requests["case_323"])
+    by_ad_323 = {o.ad_id: o for o in opts_323}
+    assert by_ad_323["ad_01"].outcomes == 13
+    assert by_ad_323["ad_05"].outcomes == 17
+    res_323, _ = run_with_spec("case_323", RequestSpec())
+    assert alloc_tuples(res_323) == [("ad_05", "scope_490", 120)]
+
+    opts_164 = case_options(ds, ds.requests["case_164"])
+    by_ad_164 = {o.ad_id: o for o in opts_164}
+    assert by_ad_164["ad_01"].outcomes == 23
+    assert by_ad_164["ad_01"].outcome_reports[0][1]["report_id"] == "outcome-report_1879"
+
+
+def test_get_delivery_never_leaks_post_cutoff_report_ids():
+    # sample case_01 has secondary-report_05 published after as_of
+    ds = load_dataset()
+    req = ds.requests["case_01"]
+    tc = ToolContext(ds, req)
+    d = tc.call("get_delivery", delivery_id="delivery_04")
+    assert "hidden_after_cutoff" not in d
+    assert "secondary-report_05" not in tc.calls[-1]["result_ids"]
+
+
+def test_mid_video_played_window_in_get_video_segments():
+    from tools.registry import get_video_segments
+    ds = load_dataset()
+    mid_dels = [did for did, segs in ds.segments_by_delivery.items()
+                if segs and min(s["segment_start_ms"] for s in segs) > 0]
+    assert mid_dels
+    did = mid_dels[0]
+    d = ds.deliveries[did]
+    req = ds.requests[ds.scopes[d["scope_id"]]["case_id"]]
+    seg_info = get_video_segments(ToolContext(ds, req), did)
+    assert seg_info["played_window"] is not None
+    assert not seg_info["played_window"].startswith("00:00\u2013")
+
+
+def test_peer_comparability_distinguishes_matching_vs_mismatched_windows():
+    ds = load_dataset()
+    # case_331: same success_event, same audience, same 7-day window -> outcome benchmark
+    req_331 = ds.requests["case_331"]
+    d_331 = get_delivery(ToolContext(ds, req_331), "delivery_2187")
+    c_331 = comparability(ds, req_331, d_331, case_options(ds, req_331))
+    assert c_331["same_reporting_window"] is True and c_331["usable_as"] == "outcome benchmark"
+    # case_72: 14-day peer window vs 7-day client window -> NOT usable as outcome benchmark
+    req_72 = ds.requests["case_72"]
+    d_72 = get_delivery(ToolContext(ds, req_72), "delivery_1984")
+    c_72 = comparability(ds, req_72, d_72, case_options(ds, req_72))
+    assert c_72["same_reporting_window"] is False and c_72["usable_as"] != "outcome benchmark"
+    # case_133: incomplete final day -> flagged not usable
+    req_133 = ds.requests["case_133"]
+    d_133 = get_delivery(ToolContext(ds, req_133), "delivery_2031")
+    c_133 = comparability(ds, req_133, d_133, case_options(ds, req_133))
+    assert c_133["incomplete_window"] is True and "incomplete" in c_133["usable_as"]
+
+
+def test_case_382_option_row_exposes_extra_secondary_metric():
+    from tools.pack import option_row
+    ds = load_dataset()
+    req = ds.requests["case_382"]
+    opts = case_options(ds, req)
+    res = allocate(ds, req, opts)
+    row = option_row(ds, req, opts[0], res)
+    extra = row.get("extra_secondary_metrics") or []
+    assert any(x["metric"] == "live_mode_misrouting_rate" and x["numerator"] == 0 for x in extra)

@@ -66,7 +66,7 @@ def stamp_seconds(text: str) -> list[float]:
 
 
 def validate_row(ds: Dataset, req: dict, row: dict, options: list[Option], alloc: AllocationResult,
-                 video_durations: dict | None = None) -> list[str]:
+                 video_durations: dict | None = None, cons=None) -> list[str]:
     errors: list[str] = []
     budget = float(req["budget_usd"] or 0)
     for col in ("allocations_json", "decision_metrics_json", "creative_recommendations_json",
@@ -81,22 +81,31 @@ def validate_row(ds: Dataset, req: dict, row: dict, options: list[Option], alloc
     fundable = {o.key for o in alloc.ranked}
     total = 0.0
     per_scope: dict[str, float] = {}
+    per_opt: dict[tuple, float] = {}
     for a in row["allocations_json"]:
         ad, scope, amt = a.get("ad_variant_id"), (a.get("scope") or {}).get("scope_id"), a.get("allocation_usd")
         if not isinstance(amt, (int, float)) or isinstance(amt, bool) or amt < 1:
             errors.append(f"allocation {ad}@{scope}: amount {amt!r} must be a number >= 1")
             continue
+        if not isinstance(amt, int) and not float(amt).is_integer():
+            errors.append(f"allocation {ad}@{scope}: amount {amt!r} must be whole dollars")
         if (ad, scope) not in fundable:
             errors.append(f"allocation {ad}@{scope} is not a fundable option")
-        caps = alloc.caps.get((ad, scope))
-        if caps is not None and amt > caps.effective + 1e-9:
-            errors.append(f"allocation {ad}@{scope} ${amt} exceeds its cap ${caps.effective:g}")
+        per_opt[(ad, scope)] = per_opt.get((ad, scope), 0.0) + float(amt)
         total += float(amt)
         per_scope[scope] = per_scope.get(scope, 0.0) + float(amt)
+    for key, amt in per_opt.items():
+        caps = alloc.caps.get(key)
+        if caps is not None and amt > caps.effective + 1e-9:
+            errors.append(f"allocation {key[0]}@{key[1]} ${amt:g} exceeds its cap ${caps.effective:g}")
     for scope, amt in per_scope.items():
         cap = (ds.scopes.get(scope) or {}).get("max_spend_usd")
         if cap is not None and amt > float(cap) + 1e-9:
             errors.append(f"scope {scope} receives ${amt:g} above its ${cap:g} cap")
+    for g in (getattr(cons, "groups", None) or []):
+        spent = sum(amt for key, amt in per_opt.items() if key in g["members"])
+        if spent > float(g["amount"]) + 1e-9:
+            errors.append(f"shared cap {g.get('name')} ${g['amount']:g} exceeded (${spent:g})")
     if total > budget + 1e-9:
         errors.append(f"allocations total ${total:g} exceed the ${budget:g} budget")
     un = row.get("unallocated_budget_usd")
@@ -136,7 +145,10 @@ def validate_row(ds: Dataset, req: dict, row: dict, options: list[Option], alloc
                 errors.append(f"analyzed comparison {cid!r} is not visible at the cutoff")
             else:
                 arm_ids = {r["arm_id"] for r in rows}
-                bad = [a for a in c.get("arms") or [] if a not in arm_ids]
+                arms = c.get("arms") or []
+                if not arms:
+                    errors.append(f"analyzed comparison {cid} lists no arms")
+                bad = [a for a in arms if a not in arm_ids]
                 if bad:
                     errors.append(f"analyzed comparison {cid} names unknown arms {bad}")
             if not (c.get("finding") or "").strip():

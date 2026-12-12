@@ -190,6 +190,8 @@ def _allocate_standard(ds: Dataset, req: dict, res: AllocationResult, cons: Cons
 def _allocate_blocks(req: dict, res: AllocationResult, cons: Constraints) -> None:
     remaining = res.budget
     max_n = cons.max_bookings or 1
+    scope_left: dict[str, float] = {}
+    group_left = [float(g["amount"]) for g in cons.groups]
     # Rank bookings by the client's stated objective: net value only when the objective is net value
     # (a reservation request with a cost-per-outcome objective is ranked on projected outcomes).
     use_net = req["objective"] == "net_value"
@@ -200,11 +202,16 @@ def _allocate_blocks(req: dict, res: AllocationResult, cons: Constraints) -> Non
             continue
         amount, source = float(quote[0]), quote[1]
         caps = res.caps[opt.key]
+        if opt.scope_id not in scope_left:
+            scope_left[opt.scope_id] = caps.scope_cap if caps.scope_cap is not None else INF
         if caps.ad_cap is not None and amount > caps.ad_cap + 1e-9:
             res.steps.append(f"{opt.label}: quote ${amount:g} exceeds ad cap ${caps.ad_cap:g}; skipped")
             continue
         if caps.scope_cap is not None and amount > caps.scope_cap + 1e-9:
             res.steps.append(f"{opt.label}: quote ${amount:g} exceeds scope cap ${caps.scope_cap:g}; skipped")
+            continue
+        if caps.extra_cap is not None and amount > caps.extra_cap + 1e-9:
+            res.steps.append(f"{opt.label}: quote ${amount:g} exceeds extra cap ${caps.extra_cap:g}; skipped")
             continue
         proj = projected_outcomes(opt, amount)
         fc = {"projected_outcomes": proj, "booking_usd": _num(amount), "status": "projected",
@@ -233,9 +240,24 @@ def _allocate_blocks(req: dict, res: AllocationResult, cons: Constraints) -> Non
         if amount > remaining + 1e-9:
             res.steps.append(f"{opt.label}: quote ${amount:g} does not fit the ${remaining:g} left")
             continue
+        if amount > scope_left[opt.scope_id] + 1e-9:
+            res.steps.append(f"{opt.label}: quote ${amount:g} exceeds remaining scope room ${scope_left[opt.scope_id]:g}")
+            continue
+        blocked_group = next(
+            (g.get("name") or str(gi) for gi, g in enumerate(cons.groups)
+             if opt.key in g["members"] and amount > group_left[gi] + 1e-9),
+            None,
+        )
+        if blocked_group is not None:
+            res.steps.append(f"{opt.label}: quote ${amount:g} exceeds shared cap {blocked_group}; skipped")
+            continue
         amt = int(amount) if float(amount).is_integer() else round(amount, 2)
         res.allocations.append({"ad_id": opt.ad_id, "scope_id": opt.scope_id, "amount": amt})
         remaining -= amount
+        scope_left[opt.scope_id] -= amount
+        for gi, g in enumerate(cons.groups):
+            if opt.key in g["members"]:
+                group_left[gi] -= amount
         booked += 1
         res.binding[opt.key] = "signed block"
         res.steps.append(f"{opt.label}: booked the complete ${amount:g} block ({source}); "

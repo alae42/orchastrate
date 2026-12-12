@@ -99,25 +99,30 @@ def get_delivery(ctx: ToolContext, delivery_id: str) -> dict:
         "ctr_pct": round(100 * d["clicks"] / imps, 2) if imps else None,
         "interaction_rate_pct": round(100 * d["interactions"] / imps, 2) if imps else None,
         "video_start_rate_pct": round(100 * (d["video_starts"] or 0) / imps, 2) if imps and d["video_starts"] else None,
-        "outcome_reports": [], "secondary_reports": [], "hidden_after_cutoff": [],
+        "outcome_reports": [], "secondary_reports": [],
     }
-    latest: dict[str, dict] = {}
+    by_event: dict[str, list[dict]] = {}
     for r in ctx.ds.outcomes_by_delivery.get(delivery_id, []):
-        if not V.visible(r["reported_on"], ctx.as_of):
-            out["hidden_after_cutoff"].append(r["report_id"])
-            continue
-        prev = latest.get(r["event"])
-        if prev is None or (r["reported_on"], id_num(r["report_id"])) > (prev["reported_on"], id_num(prev["report_id"])):
-            latest[r["event"]] = r
-    for ev, r in sorted(latest.items()):
+        if V.visible(r["reported_on"], ctx.as_of):
+            by_event.setdefault(r["event"], []).append(r)
+    operational = []
+    for ev, ev_rows in sorted(by_event.items()):
+        auth = [r for r in ev_rows if not V.is_operational_outcome(r)]
+        r = max(auth or ev_rows, key=lambda x: (x["reported_on"], id_num(x["report_id"])))
         out["outcome_reports"].append({
             "report_id": r["report_id"], "event": ev, "stage": r["stage"], "count": r["count"],
             "status": "pending" if r["count"] is None else "confirmed", "reported_on": r["reported_on"],
             "settles_on": r["settles_on"], "measurement_definition": r["measurement_definition"]})
+        if auth:
+            for op in ev_rows:
+                if V.is_operational_outcome(op):
+                    operational.append({"report_id": op["report_id"], "event": ev, "count": op["count"],
+                                        "reported_on": op["reported_on"], "measurement_definition": op["measurement_definition"]})
+    if operational:
+        out["operational_reports"] = operational
     latest2: dict[str, dict] = {}
     for r in ctx.ds.secondary_by_delivery.get(delivery_id, []):
         if not V.visible(r["reported_on"], ctx.as_of):
-            out["hidden_after_cutoff"].append(r["report_id"])
             continue
         prev = latest2.get(r["metric"])
         if prev is None or (r["reported_on"], id_num(r["report_id"])) > (prev["reported_on"], id_num(prev["report_id"])):
@@ -171,6 +176,7 @@ def get_ab_test(ctx: ToolContext, comparison_id: str) -> dict:
             "secondary_numerator": s_row["numerator"] if s_row else None,
             "secondary_denominator": s_row["denominator"] if s_row else None, "secondary_status": s_st,
             "secondary_report_id": s_row["report_id"] if s_row else None,
+            **({"assignment_method": r["assignment_method"]} if r["assignment_method"] != arm["assignment_method"] else {}),
         })
     for arm in arms.values():
         arm.update(_pool(arm["deliveries"], req))
@@ -195,6 +201,10 @@ def _pool(dels: list[dict], req: dict) -> dict:
               "cost_per_outcome": round(spend / outcomes, 2) if outcomes else None,
               "secondary_numerator": num, "secondary_denominator": den, "secondary_status": sec_st,
               "secondary_rate_pct": round(100 * num / den, 2) if den else None}
+    if req.get("objective") == "net_value" and outcomes is not None and req.get("outcome_value_usd") is not None:
+        uv = float(req["outcome_value_usd"])
+        inc = float(req.get("incentive_cost_usd") or 0)
+        pooled["pooled_net_value_usd"] = round(outcomes * (uv - inc) - spend, 2)
     if den:
         pooled["meets_limit"] = meets(num, den, req["secondary_operator"], req["secondary_limit_pct"])
     return pooled
@@ -215,9 +225,10 @@ def get_video_segments(ctx: ToolContext, delivery_id: str) -> dict:
             "retention_pct": round(100 * s["playbacks_at_end"] / start_n, 2) if start_n else None,
             "reported_on": s["reported_on"],
         })
+    played_from = min((s["segment_start_ms"] for s in segs), default=None)
     played_to = max((s["segment_end_ms"] for s in segs), default=None)
     return {"delivery_id": delivery_id, "segments": out,
-            "played_window": E.ms_range(0, played_to) if played_to is not None else None}
+            "played_window": E.ms_range(played_from, played_to) if played_to is not None else None}
 
 
 def inspect_creative(ctx: ToolContext, ad_id: str) -> dict:
