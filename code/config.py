@@ -145,7 +145,7 @@ def role_provider(role: str) -> str:
     override = env(f"{role.upper()}_PROVIDER")
     if override:
         return override.lower()
-    if role in ("vision", "describe_image", "describe_video"):
+    if role in ("vision", "describe_image", "describe_video", "rule_check"):
         return vision_provider()
     return text_provider()
 

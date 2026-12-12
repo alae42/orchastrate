@@ -269,3 +269,27 @@ Written for the interview: each entry says what I decided, the evidence, and the
   does not weigh: the CTA button, the copy language, background music in a "silent" cut, and
   whether a shot falls inside the played window. So the judge decides, with the media check
   as strong evidence rather than a veto.
+
+## D19. Rule checks on DeepSeek vision; lessons from comparing with a second solution
+
+- **Comparison.** A second, independent solution was built in parallel (Gemini only; read-only
+  review, nothing copied). It agreed with our plain-rule plan on 457 of 500 scored allocations and
+  disagreed on 22 of the 48 scored creative-rule cases. In 17 of those it had run without a model.
+  Judging the other 5 against the rule texts, the artwork and frames, ours was right on 3 and it
+  was right on 1. Its approach also exposed a real bug in ours:
+  - 24 deliveries played a clip from the middle of the video (e.g. 00:31.7-00:35.8), but our
+    played window always started at 0. Now it runs from the first played segment to the last.
+  - Played-window rules are checked on frames sampled only from that window, so the vision
+    model cannot judge footage that was never shown.
+- **Checker.** Flash-Lite, the only Gemini model with free quota left that day, still misjudged
+  subtle video rules (a forward-facing runner called a side profile). With the user's approval,
+  `RULE_CHECK_MODEL=deepseek:deepseek-flash` sends the 48 rule-check calls (images and window
+  frames, about 89k input tokens) to DeepSeek's vision model with reasoning on, for $0.037. All
+  other media work stays on Gemini. `llm/media_openai.py` has the same `ask_media` interface as the
+  Gemini client, and a cached check made by another checker is redone, so all 92 come from one model.
+- **The checker sees the whole ad.** Copy, CTA button and headline are given next to the media
+  (`RULE_CHECK_VERSION = 2`). Before, a rule needing "Request a demo" failed an ad whose button
+  says exactly that, because the checker only saw the artwork.
+- **Result on the 51 creative-rule cases:** 51 PASS. All cases with a known answer match: the
+  hand-worked case_52 and case_78, the frame-verified case_71 and case_192, and the artwork-verified
+  case_103. The rule judge agrees with the media check on 81 of 86 rules (72 of 84 with Flash-Lite).

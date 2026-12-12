@@ -28,6 +28,9 @@ from llm.prompts import load_prompt  # noqa: E402
 from llm.vision import ProviderCallFailed, QuotaExhausted, VisionClient  # noqa: E402
 from tools.metrics import case_options  # noqa: E402
 
+# Bump when the question asked changes, so every cached answer is asked again the same way.
+# 2: the ad's copy, CTA button and placement language are given next to the media.
+RULE_CHECK_VERSION = 2
 USAGE_LOG = config.CACHE_DIR / "vision_calls.jsonl"
 
 
@@ -95,11 +98,19 @@ def main(argv=None) -> int:
     data = load_checks()
     checks = data.setdefault("checks", {})
     per_ad = collect(ds)
-    vc = VisionClient()
+    provider, model = config.role_models("rule_check")[0]
+    if provider == "gemini":  # Gemini models come from GEMINI_VISION_MODEL (a fallback list)
+        vc, checker = VisionClient(), "gemini"
+    else:
+        from llm.media_openai import OpenAIMediaClient
+        vc, checker = OpenAIMediaClient(provider, model), f"{provider}:{model}"
+    print(f"rule checker: {checker}", flush=True)
     done = 0
     for ad_id in sorted(per_ad, key=lambda a: int(a.split("_")[1])):
         todo_all = {k: v for k, v in per_ad[ad_id].items()
                     if k not in checks or checks[k].get("crop", "") != v["crop"]
+                    or checks[k].get("checker", "gemini") != checker  # another checker: redo all
+                    or checks[k].get("rule_check_version", 1) != RULE_CHECK_VERSION
                     or (v["played_window"] and checks[k].get("method") != "window_frames")}
         paths = [ds.root / p for p in ds.ads[ad_id].get("media_paths") or []]
         paths = [p for p in paths if p.exists()]
@@ -119,6 +130,9 @@ def main(argv=None) -> int:
                          "is visible." if images else "")
                       + (f"\n\nFor the video you see only frames from the window that played ({window}), every 0.5 s, "
                          "labelled with their time: nothing outside them was shown in this placement." if windows else "")
+                      + "\n\nTHE AD (text served with the media, not part of it): " + json.dumps(
+                          {"copy": ds.ads[ad_id].get("ad_copy"), "cta_button": ds.ads[ad_id].get("cta"),
+                           "headline": ds.ads[ad_id].get("headline")}, ensure_ascii=False)
                       + "\n\nMEDIA FILES (in order): " + ", ".join(p.name for p in paths)
                       + "\n\nRULES:\n" + json.dumps(rules, ensure_ascii=False))
             t0 = time.time()
@@ -141,12 +155,16 @@ def main(argv=None) -> int:
                 verdict = str(r.get("compliant", "unknown")).lower()
                 checks[k] = {"ad_id": ad_id, **v, "compliant": verdict if verdict in ("true", "false", "unknown") else "unknown",
                              "evidence": str(r.get("evidence", ""))[:600], "reference": str(r.get("reference", ""))[:120],
-                             "model": vc.model, "method": method, "cropped": bool(images), "checked_at": ts,
+                             "model": vc.model, "checker": checker, "rule_check_version": RULE_CHECK_VERSION, "method": method, "cropped": bool(images), "checked_at": ts,
                              "prompt_version": config.PROMPT_VERSION}
             save_checks(data)
             with open(USAGE_LOG, "a", encoding="utf-8") as fh:
-                fh.write(json.dumps({"ts": ts, "role": "rule_check", "provider": "gemini", "model": vc.model, "file": ad_id,
-                                     "method": method, "latency_ms": round((time.time() - t0) * 1000), **usage}) + "\n")
+                prov = "gemini" if checker == "gemini" else provider
+                cost = config.estimate_cost(prov, vc.model, ts, usage.get("input_tokens", 0),
+                                            usage.get("cached_tokens", 0), usage.get("output_tokens", 0))
+                fh.write(json.dumps({"ts": ts, "role": "rule_check", "provider": prov, "model": vc.model, "file": ad_id,
+                                     "method": method, "latency_ms": round((time.time() - t0) * 1000), **usage,
+                                     "est_cost_usd": cost}) + "\n")
             done += 1
             print(f"[{done}] {ad_id}: {len(todo)} rule(s){f' on the {crop} crop' if crop else ''} ({method}, {vc.model})", flush=True)
     live = {k for a in per_ad for k in per_ad[a]}

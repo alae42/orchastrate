@@ -2,6 +2,8 @@ You see the actual media of ONE advertisement (images, or a video with its sound
 analyst must decide, for each placement rule below, whether this creative complies. Look at the
 pixels and listen to the audio; do not guess.
 
+You also get the ad's copy, CTA button and headline, which are served with the media: use them
+for rules about the copy, the button or the language, and use the media for everything visual.
 Each rule has an id, its text, and sometimes a `played_window` ("00:00-00:07.5"): only that part
 of the video was shown to viewers in that placement, so judge only footage inside it.
 Files whose name contains "preview" are production masters, not what was served, unless they are

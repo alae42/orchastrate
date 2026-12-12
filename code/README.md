@@ -27,6 +27,7 @@ cp code/.env.example .env        # at the REPOSITORY ROOT, then fill it in
 | `SPEC_MODEL`, `GATE_MODEL`, `NARRATIVE_MODEL`, `JUDGE_MODEL` | optional per-role lists of `provider:model`, tried in order when one runs out of quota or balance; the judge uses another model than the writer |
 | `GROQ_API_KEY`, `GROQ_TPM` | optional free-tier provider (fallback for the spec); `GROQ_TPM` caps request size to its per-minute token limit |
 | `GEMINI_API_KEY`, `GEMINI_VISION_MODEL` | media only: one-time descriptions (`cache/creatives.json`) and rule checks (`cache/rule_checks.json`); a comma-separated list moves to the next model when one's free-tier daily quota runs out |
+| `RULE_CHECK_MODEL` | optional vision model for the targeted rule checks (the run used `deepseek:deepseek-flash`; descriptions stay on Gemini) |
 | `REASONING_OFF_ROLES` | roles that call the text model without reasoning (the run used `narrative,judge`) |
 | `LLM_TEXT_PROVIDER`, `<ROLE>_PROVIDER`, `MAX_WORKERS` | optional switches |
 
