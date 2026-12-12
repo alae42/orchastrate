@@ -83,3 +83,54 @@ Written for the interview: each entry says what I decided, the evidence, and the
   (A/B tests, video segments, ads, peer deliveries) are appended and validated like the rest.
 - Retrieval steps (brief, scopes, performance, limits, A/B tests, segments, creatives) run as
   logged tool calls, so each trace shows what the agent looked at.
+
+## D8. Request spec: the LLM extracts rules, code checks them
+
+- **Decision:** one LLM call per case turns the question, the brief and the spend-limit texts into a
+  typed `RequestSpec` (booking mode, quotes, contribution values with effective dates, shared caps,
+  exclusions, creative gates, test terms, requested outputs, sub-questions).
+- **Checks before use:** ids must exist and belong to the case; every amount must literally appear in
+  its cited source (question or limit id); limit-sourced terms take the limit's own dates; terms not
+  in force at `as_of` are dropped; a quote that cites a superseded or provisional limit is replaced by
+  the in-force one (test: case_54 cites ad-limit_714 $156, code books ad-limit_713 $150).
+- **Why:** the 500 questions have 329 distinct texts and the rules hide in free text; an LLM reads
+  them reliably, but a wrong number would silently move money, so code gets the last word.
+- **Rejected:** regex-only parsing (brittle across 329 phrasings, and scored lower by the rules).
+
+## D9. Creative gates are conservative
+
+- In-force limit texts that say what the creative must show ("light upper and contrasting Swoosh",
+  "maximum 4-second video slot", "English body copy only") are found by stripping 30+ boilerplate
+  sentence patterns; 51 cases have one. Superseded and future limits never gate.
+- The LLM judges each (ad, placement) against cached image/video descriptions, the played window and
+  the copy's script; "false" or "unknown" sets that placement's cap to 0 for today.
+- **Why conservative:** funding a creative the publisher has not cleared is a hard failure; leaving
+  money unallocated is explainable. The trace records every verdict and its evidence.
+
+## D10. One-time vision cache instead of per-request vision calls
+
+- 88 media files (60 images, 28 videos) are described once with Gemini (images inline, videos via the
+  Files API, OpenCV frames as fallback) and stored in `cache/creatives.json` with the true video
+  duration from OpenCV. Every request reuses the cache.
+- **Why:** the same 88 creatives serve 500 requests; describing them once is ~88 calls instead of
+  thousands, makes runs reproducible (frozen descriptions), and keeps the text model cheap.
+
+## D11. Narrative from a precomputed evidence pack
+
+- The narrative model receives every number it may need, computed in code: points of room under the
+  limit, rate if one more event lands, outcomes per $100, net per dollar, cap room left, combined totals
+  of funded options, pending report dates versus the decision deadline, clean A/B pools, video segment
+  CTA per 100 starts, peer comparability. It may still call the retrieval tools and `calc`.
+- Comparisons and creative ideas are emitted only when the request asks (30 of 37 worked samples have
+  none). Test cost/feasibility fields are injected by code, never written by the model.
+- **Why:** the worked rationales quote exactly these derived numbers; precomputing them removes LLM
+  arithmetic errors and keeps the text auditable.
+
+## D12. Evaluator design
+
+- Independent re-derivation from the raw data rather than trusting the agent's own numbers: metrics
+  recomputed from raw reports, caps re-read from limits, citations re-checked against `as_of`, numbers
+  in free text traced to the evidence pack. Hard failures make a case FAIL; soft issues WARN.
+- Calibrated on the 37 worked samples (allocations, metrics, evidence-ref recall, output presence) and
+  tested against deliberately broken plans (overspend, funding a failing option, a citation published
+  after the cutoff, a wrong metric value), which it must fail.
