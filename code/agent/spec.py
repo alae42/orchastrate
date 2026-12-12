@@ -277,6 +277,8 @@ def sanitize_spec(ds, req: dict, spec: RequestSpec) -> tuple[RequestSpec, list[s
                     p.scope_id = where[0]
                 else:
                     bad = f"no single case scope for {p.ad_id}"
+            if bad is None and p.projected_outcomes is None:
+                bad = "no projected outcomes stated (a signed block is projected by code, not a menu)"
             if bad is None and not all(in_question(v) for v in (p.amount_usd, p.projected_outcomes,
                                                                  p.projected_secondary_events, p.projected_secondary_base)):
                 bad = "an amount or projected count is not in the question"
@@ -299,8 +301,9 @@ def sanitize_spec(ds, req: dict, spec: RequestSpec) -> tuple[RequestSpec, list[s
         notes.append(f"dropped per-scope menu limit {spec.booking.menu_scope_limit_pct}: not in the question")
         spec.booking.menu_scope_limit_pct = None
     if spec.booking.mode == "menu" and not clean_menu:
-        notes.append("menu booking without a usable option; standard fill used")
-        spec.booking.mode = "standard"
+        # fixed bookings without stated projections are signed blocks: book a complete one, projected by code
+        notes.append("menu booking without a usable option (no stated projections); treated as signed blocks")
+        spec.booking.mode = "indivisible_block"
 
     clean_bounds = []
     for b in spec.secondary_bounds:

@@ -41,8 +41,11 @@ How to fill it:
   alternatives", "Use at most one"). Otherwise "standard". max_bookings: the stated maximum
   ("at most one" = 1), else null. quotes: one per bookable (ad, scope) taken from the IN-FORCE
   limit that states the signed amount (never a superseded/provisional or future one).
-  "menu" when the client offers a fixed set of booking options whose amounts and projected counts
-  cannot be prorated ("three fixed booking options", "cannot be prorated", a two-market bundle).
+  "menu" only when the QUESTION ITSELF states projected counts for each option (orders, installs,
+  uninstalls per option) and the options cannot be prorated ("three fixed booking options ... for 12
+  qualifying orders from 20 installs", "cannot be prorated", a two-market bundle). Signed blocks,
+  bookings or reservations whose results you must estimate from past performance are
+  "indivisible_block" or "reservation", even when the question calls them fixed.
   One menu item per option, named as written; parts: one per ad and market it buys, with the amount,
   projected qualifying outcomes, and projected secondary events with the base they are counted over
   ("3 expected uninstalls from 20 installs" -> events 3, base 20); excludes: the options it overlaps
