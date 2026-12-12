@@ -25,8 +25,14 @@ SECRET_PATTERNS = [
     re.compile(r"sk-[A-Za-z0-9]{24,}"),            # DeepSeek / OpenAI style keys
     re.compile(r"AIza[0-9A-Za-z_\-]{30,}"),        # Google API keys
     re.compile(r"sk-ant-[A-Za-z0-9_\-]{20,}"),     # Anthropic keys
-    re.compile(r"(?i)(DEEPSEEK|GEMINI|OPENAI|ANTHROPIC)_API_KEY[ \t]*=[ \t]*[^\s\"'<]{8,}"),
+    re.compile(r"gsk_[A-Za-z0-9]{20,}"),           # Groq keys
+    re.compile(r"xai-[A-Za-z0-9]{20,}"),           # xAI keys
+    # NAME_API_KEY=value with a real value. Session logs store line breaks as the two characters
+    # "\n", so a backslash cannot start or be part of a value (real keys never contain one).
+    re.compile(r"(?i)(DEEPSEEK|GEMINI|GROQ|GROCK|XAI|OPENAI|ANTHROPIC)_API_KEY[ \t]*=[ \t]*[^\s\"'<\\]{8,}"),
 ]
+# Made-up values typed while testing this scanner (they appear in the session logs).
+KNOWN_TEST_VALUES = ("abcd1234efgh5678",)
 EXCLUDE_DIRS = {"__pycache__", ".pytest_cache", ".venv", "node_modules", ".git"}
 EXCLUDE_FILES = {".env"}
 
@@ -41,7 +47,7 @@ def scan_secrets(root: Path) -> list[str]:
         except OSError:
             continue
         for pat in SECRET_PATTERNS:
-            if pat.search(text):
+            if any(not any(t in m.group(0) for t in KNOWN_TEST_VALUES) for m in pat.finditer(text)):
                 hits.append(f"{p.relative_to(root)}: matches {pat.pattern[:30]}")
                 break
     return hits
