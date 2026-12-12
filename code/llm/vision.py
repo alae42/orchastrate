@@ -149,10 +149,12 @@ class VisionClient:
             pass
         raise ProviderCallFailed("vision upload failed: file processing did not finish")
 
-    def ask_media(self, paths: list[Path], prompt: str) -> tuple[dict, dict, str]:
-        """One JSON answer about the given media. Images go inline; videos through the Files API
+    def ask_media(self, paths: list[Path], prompt: str, image_bytes: dict | None = None) -> tuple[dict, dict, str]:
+        """One JSON answer about the given media. Images go inline (image_bytes can replace a file's
+        bytes, e.g. with the cropped render a rule says is shown); videos go through the Files API
         (deleted afterwards). If an upload or the call fails, videos are sent as labelled frames."""
         from google.genai import types
+        image_bytes = image_bytes or {}
         uploaded = []
         try:
             parts: list = []
@@ -161,7 +163,7 @@ class VisionClient:
                     uploaded.append(self._upload(p))
                     parts.append(uploaded[-1])
                 else:
-                    parts.append(_image_part(p))
+                    parts.append(_image_part(p, image_bytes.get(p)))
             out, usage = self._generate(parts + [prompt])
             return out, usage, "files_api" if uploaded else "inline_image"
         except QuotaExhausted:
@@ -178,7 +180,7 @@ class VisionClient:
         parts = []
         for p in paths:
             if p.suffix.lower() != ".mp4":
-                parts.append(_image_part(p))
+                parts.append(_image_part(p, image_bytes.get(p)))
                 continue
             parts.append(f"Frames of {p.name}:")
             for t, jpg in sample_frames(p):
@@ -189,8 +191,10 @@ class VisionClient:
         return out, usage, "frames"
 
 
-def _image_part(path: Path):
+def _image_part(path: Path, data: bytes | None = None):
     from google.genai import types
+    if data is not None:  # prepared bytes are always encoded as JPEG
+        return types.Part.from_bytes(data=data, mime_type="image/jpeg")
     mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
     return types.Part.from_bytes(data=path.read_bytes(), mime_type=mime)
 

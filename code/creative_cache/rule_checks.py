@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -30,6 +31,32 @@ from tools.metrics import case_options  # noqa: E402
 USAGE_LOG = config.CACHE_DIR / "vision_calls.jsonl"
 
 
+_CROP = re.compile(r"\b(top|bottom|upper|lower|left|right)(?:most)? (\d{1,3})\s?% of (?:its|the) (height|width)\b", re.I)
+
+
+def crop_spec(requirement: str) -> str:
+    """The part of an image the rule says is shown, as "top 76%" ("" when the whole image counts).
+    Like the played window of a video: the check must see what viewers would see."""
+    m = _CROP.search(requirement or "")
+    if not m:
+        return ""
+    side = {"upper": "top", "lower": "bottom"}.get(m.group(1).lower(), m.group(1).lower())
+    return f"{side} {int(m.group(2))}%"
+
+
+def crop_image(path: Path, spec: str) -> bytes:
+    import cv2
+    side, pct = spec.split()
+    k = int(pct.rstrip("%")) / 100
+    img = cv2.imread(str(path))
+    h, w = img.shape[:2]
+    keep_h, keep_w = max(1, round(h * k)), max(1, round(w * k))
+    img = {"top": img[:keep_h, :], "bottom": img[h - keep_h:, :],
+           "left": img[:, :keep_w], "right": img[:, w - keep_w:]}[side]
+    ok, buf = cv2.imencode(".jpg", img, [int(cv2.IMWRITE_JPEG_QUALITY), 92])
+    return buf.tobytes()
+
+
 def window_text(w: dict | None) -> str:
     return (w or {}).get("window") or ""
 
@@ -43,7 +70,7 @@ def collect(ds) -> dict:
             w = played_window(ds, req, g["scope_id"], g["ad_id"]) if g.get("played_window_only") else None
             wt = window_text(w)
             per_ad.setdefault(g["ad_id"], {})[rule_check_key(g["ad_id"], g["requirement"], wt)] = {
-                "requirement": g["requirement"], "played_window": wt}
+                "requirement": g["requirement"], "played_window": wt, "crop": crop_spec(g["requirement"])}
     return per_ad
 
 
@@ -70,45 +97,52 @@ def main(argv=None) -> int:
     vc = VisionClient()
     done = 0
     for ad_id in sorted(per_ad, key=lambda a: int(a.split("_")[1])):
-        todo = {k: v for k, v in per_ad[ad_id].items() if k not in checks}
-        if not todo:
-            continue
-        if args.limit is not None and done >= args.limit:
-            break
+        todo_all = {k: v for k, v in per_ad[ad_id].items()
+                    if k not in checks or checks[k].get("crop", "") != v["crop"]}
         paths = [ds.root / p for p in ds.ads[ad_id].get("media_paths") or []]
         paths = [p for p in paths if p.exists()]
-        if not paths:
+        if not todo_all or not paths:
             continue
-        rules = [{"rule_id": k, "text": v["requirement"], **({"played_window": v["played_window"]} if v["played_window"] else {})}
-                 for k, v in todo.items()]
-        prompt = (load_prompt("check_rule") + "\n\nMEDIA FILES (in order): " + ", ".join(p.name for p in paths)
-                  + "\n\nRULES:\n" + json.dumps(rules, ensure_ascii=False))
-        t0 = time.time()
-        try:
-            out, usage, method = vc.ask_media(paths, prompt)
-        except QuotaExhausted:
-            print("stopped: the daily request quota is used up for every listed model; rerun later to resume")
-            break
-        except ProviderCallFailed as exc:  # its message holds the error type and status only
-            print(f"failed: {ad_id}: {exc}")
-            continue
-        except Exception as exc:
-            print(f"failed: {ad_id}: {type(exc).__name__}")
-            continue
-        ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        answered = {str(r.get("rule_id")): r for r in (out.get("results") or []) if isinstance(r, dict)}
-        for k, v in todo.items():
-            r = answered.get(k) or {}
-            verdict = str(r.get("compliant", "unknown")).lower()
-            checks[k] = {"ad_id": ad_id, **v, "compliant": verdict if verdict in ("true", "false", "unknown") else "unknown",
-                         "evidence": str(r.get("evidence", ""))[:600], "reference": str(r.get("reference", ""))[:120],
-                         "model": vc.model, "method": method, "checked_at": ts, "prompt_version": config.PROMPT_VERSION}
-        save_checks(data)
-        with open(USAGE_LOG, "a", encoding="utf-8") as fh:
-            fh.write(json.dumps({"ts": ts, "role": "rule_check", "provider": "gemini", "model": vc.model, "file": ad_id,
-                                 "method": method, "latency_ms": round((time.time() - t0) * 1000), **usage}) + "\n")
-        done += 1
-        print(f"[{done}] {ad_id}: {len(todo)} rule(s) ({method}, {vc.model})", flush=True)
+        for crop in sorted({v["crop"] for v in todo_all.values()}):
+            if args.limit is not None and done >= args.limit:
+                break
+            todo = {k: v for k, v in todo_all.items() if v["crop"] == crop}
+            images = {p: crop_image(p, crop) for p in paths if crop and p.suffix.lower() != ".mp4"}
+            rules = [{"rule_id": k, "text": v["requirement"], **({"played_window": v["played_window"]} if v["played_window"] else {})}
+                     for k, v in todo.items()]
+            prompt = (load_prompt("check_rule")
+                      + (f"\n\nThe images were cropped in code to the {crop} the rule says is shown; judge only what "
+                         "is visible." if images else "")
+                      + "\n\nMEDIA FILES (in order): " + ", ".join(p.name for p in paths)
+                      + "\n\nRULES:\n" + json.dumps(rules, ensure_ascii=False))
+            t0 = time.time()
+            try:
+                out, usage, method = vc.ask_media(paths, prompt, image_bytes=images)
+            except QuotaExhausted:
+                print("stopped: the daily request quota is used up for every listed model; rerun later to resume")
+                save_checks(data)
+                return 0
+            except ProviderCallFailed as exc:  # its message holds the error type and status only
+                print(f"failed: {ad_id}: {exc}")
+                continue
+            except Exception as exc:
+                print(f"failed: {ad_id}: {type(exc).__name__}")
+                continue
+            ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+            answered = {str(r.get("rule_id")): r for r in (out.get("results") or []) if isinstance(r, dict)}
+            for k, v in todo.items():
+                r = answered.get(k) or {}
+                verdict = str(r.get("compliant", "unknown")).lower()
+                checks[k] = {"ad_id": ad_id, **v, "compliant": verdict if verdict in ("true", "false", "unknown") else "unknown",
+                             "evidence": str(r.get("evidence", ""))[:600], "reference": str(r.get("reference", ""))[:120],
+                             "model": vc.model, "method": method + (" (cropped)" if images else ""), "checked_at": ts,
+                             "prompt_version": config.PROMPT_VERSION}
+            save_checks(data)
+            with open(USAGE_LOG, "a", encoding="utf-8") as fh:
+                fh.write(json.dumps({"ts": ts, "role": "rule_check", "provider": "gemini", "model": vc.model, "file": ad_id,
+                                     "method": method, "latency_ms": round((time.time() - t0) * 1000), **usage}) + "\n")
+            done += 1
+            print(f"[{done}] {ad_id}: {len(todo)} rule(s){f' on the {crop} crop' if crop else ''} ({method}, {vc.model})", flush=True)
     data["meta"] = {"checks": len(checks), "ads": len(per_ad),
                     "updated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     save_checks(data)
