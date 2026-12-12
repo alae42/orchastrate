@@ -1,0 +1,271 @@
+"""LLM role A: request -> RequestSpec, then code-checked translation into allocation constraints.
+
+The LLM extracts rules and terms from the question and the limit reasons; code verifies every
+id, amount and date against the data before anything is applied, and ignores terms that are not
+in force at as_of.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+
+from agent.schemas import RequestSpec
+from data import visibility as V
+from data.loader import id_num
+from llm.prompts import load_prompt
+from tools.allocate import Constraints
+
+_ID_RE = re.compile(r"\b(?:delivery|ad|ab-test|scope|arm)_\d+\b")
+_NUM_RE = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?")
+_BOOKING_TEXT = re.compile(r"signed (?:indivisible )?booking|full \$[\d.,]+ booking|block price|reservation|signed quote", re.I)
+
+
+def _date_ok(s: str | None) -> str | None:
+    if not s:
+        return None
+    try:
+        return dt.date.fromisoformat(str(s)[:10]).isoformat()
+    except ValueError:
+        return None
+
+
+def _numbers_in(text: str) -> set[float]:
+    return {float(m.replace(",", "")) for m in _NUM_RE.findall(text or "")}
+
+
+def _compact(obj):
+    if isinstance(obj, dict):
+        return {k: _compact(v) for k, v in obj.items() if v not in (None, "", [], {})}
+    if isinstance(obj, list):
+        return [_compact(v) for v in obj]
+    return obj
+
+
+def case_comparisons(ds, req: dict) -> list[str]:
+    """Visible comparison ids touching the case's deliveries or named in the question."""
+    ids = set(re.findall(r"ab-test_\d+", req["question"]))
+    named_deliveries = set(re.findall(r"delivery_\d+", req["question"]))
+    for s in ds.scopes_by_case.get(req["case_id"], []):
+        for d in ds.deliveries_by_scope.get(s["scope_id"], []):
+            for r in ds.ab_by_delivery.get(d["delivery_id"], []):
+                ids.add(r["comparison_id"])
+    for did in named_deliveries:
+        for r in ds.ab_by_delivery.get(did, []):
+            ids.add(r["comparison_id"])
+    return sorted([c for c in ids if V.visible_ab_rows(ds, c, req["as_of"])], key=id_num)
+
+
+def spec_input(ds, req: dict, tc, scopes: list[dict]) -> dict:
+    brief = ds.brief_for(req["campaign_id"])
+    ads = {a["ad_id"]: a for a in ds.ads_by_campaign.get(req["campaign_id"], [])}
+    for s in ds.scopes_by_case.get(req["case_id"], []):
+        for d in ds.deliveries_by_scope.get(s["scope_id"], []):
+            if d["ad_id"] in ds.ads:
+                ads.setdefault(d["ad_id"], ds.ads[d["ad_id"]])
+    for aid in re.findall(r"\bad_\d+\b", req["question"]):
+        if aid in ds.ads:
+            ads.setdefault(aid, ds.ads[aid])
+    limits = []
+    for s in scopes:
+        limits.extend(tc.call("get_ad_limits", scope_id=s["scope_id"]))
+    comps = []
+    for cid in case_comparisons(ds, req):
+        rows = V.visible_ab_rows(ds, cid, req["as_of"])
+        arms: dict = {}
+        for r in rows:
+            arms.setdefault(r["arm_id"], []).append(r["delivery_id"])
+        comps.append({"comparison_id": cid, "arms": arms, "changed_element": rows[0]["changed_element"][:300]})
+    return _compact({
+        "request": {k: req.get(k) for k in ("case_id", "campaign_id", "as_of", "decision_deadline", "budget_usd",
+                                            "objective", "success_event", "outcome_value_usd", "incentive_cost_usd",
+                                            "secondary_metric", "secondary_operator", "secondary_limit_pct", "question")},
+        "brief": (brief.text[:2500] if brief else None),
+        "scopes": [{k: s.get(k) for k in ("scope_id", "region", "audience", "platform", "channel", "language",
+                                          "eligible", "max_spend_usd")} for s in scopes],
+        "ads": [{"ad_id": a["ad_id"], "source": a.get("ad_source"), "brand": a.get("brand"),
+                 "copy": (a.get("ad_copy") or "")[:240], "cta": a.get("cta"),
+                 "media": [("video" if p.lower().endswith(".mp4") else "image") for p in a.get("media_paths") or []]}
+                for a in sorted(ads.values(), key=lambda a: id_num(a["ad_id"]))],
+        "limits": [{k: l.get(k) for k in ("limit_id", "scope_id", "ad_id", "max_spend_usd", "effective_on",
+                                          "reported_on", "state", "reason")} for l in limits],
+        "comparisons": comps,
+    })
+
+
+def extract_spec(rc, req: dict, tc, scopes: list[dict]) -> tuple[RequestSpec, dict]:
+    payload = spec_input(rc.ds, req, tc, scopes)
+    messages = [{"role": "system", "content": load_prompt("_system")},
+                {"role": "user", "content": load_prompt("spec_extract") + "\n\nINPUT:\n" +
+                 json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)}]
+    spec, usage, raw = rc.llm.chat_json("spec", messages, validator=RequestSpec.model_validate,
+                                        case_id=req["case_id"], max_tokens=3000)
+    spec, notes = sanitize_spec(rc.ds, req, spec)
+    return spec, {"raw": raw, "parsed": spec.model_dump(), "sanity_notes": notes, "usage": usage,
+                  "input_chars": len(messages[1]["content"])}
+
+
+def _source_text(ds, req: dict, source: str | None) -> tuple[str, dict | None]:
+    if source and source.startswith("ad-limit_"):
+        lim = ds.limits.get(source)
+        if lim is not None and V.visible(lim["reported_on"], req["as_of"]):
+            return lim.get("reason") or "", lim
+        return "", None
+    return req["question"], None
+
+
+def sanitize_spec(ds, req: dict, spec: RequestSpec) -> tuple[RequestSpec, list[str]]:
+    notes: list[str] = []
+    case_scopes = {s["scope_id"] for s in ds.scopes_by_case.get(req["case_id"], [])}
+    ref = spec.referenced
+    ref.deliveries = [d for d in dict.fromkeys(ref.deliveries)
+                      if d in ds.deliveries and V.visible(ds.deliveries[d]["delivery_date"], req["as_of"])]
+    for d in re.findall(r"delivery_\d+", req["question"]):
+        if d in ds.deliveries and d not in ref.deliveries and V.visible(ds.deliveries[d]["delivery_date"], req["as_of"]):
+            ref.deliveries.append(d)
+    ref.ads = [a for a in dict.fromkeys(ref.ads) if a in ds.ads]
+    ref.comparisons = [c for c in dict.fromkeys(ref.comparisons) if V.visible_ab_rows(ds, c, req["as_of"])]
+    ref.scopes = [s for s in dict.fromkeys(ref.scopes) if s in ds.scopes]
+
+    # unit values: must appear in their source; limit-sourced terms take the limit's own dates
+    kept = []
+    for uv in spec.unit_values:
+        text, lim = _source_text(ds, req, uv.source)
+        if uv.value_usd is None or uv.value_usd <= 0:
+            notes.append(f"dropped unit value {uv.value_usd}: not positive")
+            continue
+        if not any(abs(n - uv.value_usd) < 1e-6 for n in _numbers_in(text)):
+            notes.append(f"dropped unit value {uv.value_usd} ({uv.source}): number not found in its source")
+            continue
+        if uv.ad_id and uv.ad_id not in ds.ads:
+            uv.ad_id = None
+        if lim is not None:
+            uv.effective_on = lim["effective_on"]
+            uv.ad_id = uv.ad_id or lim["ad_id"]
+        else:
+            uv.effective_on = _date_ok(uv.effective_on)
+        kept.append(uv)
+    spec.unit_values = kept
+
+    # shared caps
+    caps = []
+    for sc in spec.shared_caps:
+        text, lim = _source_text(ds, req, sc.source)
+        if sc.amount_usd is None or sc.amount_usd < 0 or not any(abs(n - sc.amount_usd) < 1e-6 for n in _numbers_in(text)):
+            notes.append(f"dropped shared cap {sc.amount_usd} ({sc.source}): amount not found in its source")
+            continue
+        sc.ad_ids = [a for a in sc.ad_ids if a in ds.ads]
+        sc.scope_ids = [s for s in sc.scope_ids if s in case_scopes]
+        sc.effective_on = lim["effective_on"] if lim is not None else _date_ok(sc.effective_on)
+        if not sc.ad_ids and not sc.scope_ids:
+            notes.append("dropped shared cap without members")
+            continue
+        caps.append(sc)
+    spec.shared_caps = caps
+
+    spec.exclusions = [e for e in spec.exclusions if (e.ad_id is None or e.ad_id in ds.ads)
+                       and (e.scope_id is None or e.scope_id in case_scopes) and (e.ad_id or e.scope_id)]
+    spec.booking.quotes = [q for q in spec.booking.quotes if q.ad_id in ds.ads and q.amount_usd and q.amount_usd > 0
+                           and (q.scope_id is None or q.scope_id in case_scopes)]
+    if spec.booking.max_bookings is not None and spec.booking.max_bookings < 1:
+        spec.booking.max_bookings = None
+
+    for opt in spec.test.options:
+        opt.start_date = _date_ok(opt.start_date)
+        for fld in ("per_arm_media_usd", "one_time_fee_usd", "total_cost_usd", "per_arm_per_day"):
+            v = getattr(opt, fld)
+            if v is not None and v < 0:
+                setattr(opt, fld, None if fld != "one_time_fee_usd" else 0.0)
+        if opt.scope_id and opt.scope_id not in ds.scopes:
+            opt.scope_id = None
+    spec.test.result_needed_by = _date_ok(spec.test.result_needed_by)
+    if spec.incentive_per_outcome_usd is not None and spec.incentive_per_outcome_usd < 0:
+        spec.incentive_per_outcome_usd = None
+    return spec, notes
+
+
+def spec_to_constraints(rc, req: dict, spec: RequestSpec, options, tc) -> tuple[Constraints, dict]:
+    ds = rc.ds
+    as_of = req["as_of"]
+    cons = Constraints()
+    notes: dict = {"warnings": [], "excluded": [], "groups": [], "quotes": {}, "gates": []}
+    keys_by_ad: dict = {}
+    for o in options:
+        keys_by_ad.setdefault(o.ad_id, []).append(o.key)
+
+    # explicit exclusions
+    for e in spec.exclusions:
+        for o in options:
+            if (e.ad_id and o.ad_id != e.ad_id) or (e.scope_id and o.scope_id != e.scope_id):
+                continue
+            cons.excluded[o.key] = f"request rule: {e.reason}"
+            notes["excluded"].append({"option": o.label, "reason": e.reason, "source": e.source})
+
+    # shared caps: latest version in force at as_of, per member set
+    groups: dict = {}
+    for sc in spec.shared_caps:
+        if sc.effective_on and sc.effective_on > as_of:
+            notes["warnings"].append(f"shared cap ${sc.amount_usd:g} effective {sc.effective_on} ignored (after the cutoff)")
+            continue
+        gkey = (tuple(sorted(sc.ad_ids)), tuple(sorted(sc.scope_ids)))
+        prev = groups.get(gkey)
+        if prev is None or (sc.effective_on or "") >= (prev.effective_on or ""):
+            groups[gkey] = sc
+    for (ads, scopes), sc in groups.items():
+        members = {o.key for o in options if (not ads or o.ad_id in ads) and (not scopes or o.scope_id in scopes)}
+        if not members:
+            continue
+        name = "+".join(ads or scopes)
+        cons.groups.append({"name": name, "members": members, "amount": float(sc.amount_usd), "source": sc.source})
+        notes["groups"].append({"name": name, "amount": sc.amount_usd, "effective_on": sc.effective_on,
+                                "source": sc.source, "members": sorted(f"{a}@{s}" for a, s in members)})
+
+    # booking mode and quotes (amounts checked against the in-force limit)
+    mode = spec.booking.mode
+    if mode in ("indivisible_block", "reservation"):
+        cons.mode = mode
+        cons.max_bookings = spec.booking.max_bookings or 1
+        for q in spec.booking.quotes:
+            for key in keys_by_ad.get(q.ad_id, []):
+                if q.scope_id and key[1] != q.scope_id:
+                    continue
+                amount, src = float(q.amount_usd), q.source
+                cur = V.limit_in_force(ds, key[1], key[0], as_of)
+                if src.startswith("ad-limit_"):
+                    if cur is None:
+                        notes["warnings"].append(f"quote {src} for {key[0]}@{key[1]} is not in force; skipped")
+                        continue
+                    if cur["limit_id"] != src or abs(float(cur["max_spend_usd"]) - amount) > 0.005:
+                        notes["warnings"].append(f"quote for {key[0]}@{key[1]} replaced by in-force {cur['limit_id']} ${cur['max_spend_usd']:g}")
+                        amount, src = float(cur["max_spend_usd"]), cur["limit_id"]
+                cons.quotes[key] = (amount, src)
+        for o in options:
+            if o.key in cons.quotes:
+                continue
+            cur = V.limit_in_force(ds, o.scope_id, o.ad_id, as_of)
+            if cur is not None and _BOOKING_TEXT.search(cur.get("reason") or "") and float(cur["max_spend_usd"]) > 0:
+                cons.quotes[o.key] = (float(cur["max_spend_usd"]), cur["limit_id"])
+        notes["quotes"] = {f"{a}@{s}": {"amount": v[0], "source": v[1]} for (a, s), v in cons.quotes.items()}
+        if not cons.quotes:
+            notes["warnings"].append(f"booking mode {mode} without any in-force quote; standard fill used")
+            cons.mode = "standard"
+
+    # creative gates: judge only options that could otherwise be funded
+    from agent.gates import gate_candidates, judge_gates
+    from tools.allocate import exclusion_reason, option_caps
+    live = []
+    for o in options:
+        caps = option_caps(ds, req, o, cons)
+        if exclusion_reason(o, caps, req, cons) is None:
+            live.append(o)
+    cands = gate_candidates(ds, req, live, spec)
+    if cands:
+        verdicts = judge_gates(rc, req, cands, tc)
+        notes["gates"] = verdicts
+        for v in verdicts:
+            key = (v["ad_id"], v["scope_id"])
+            if v["compliant"] == "false":
+                cons.extra_caps[key] = (0.0, f"{v['source']} placement rule not met")
+            elif v["compliant"] != "true":
+                cons.extra_caps[key] = (0.0, f"{v['source']} placement rule could not be verified")
+    return cons, notes
