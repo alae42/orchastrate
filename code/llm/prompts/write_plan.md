@@ -54,4 +54,6 @@ benchmark" may be compared on the client's outcome; otherwise explain why it can
 benchmark (different event, audience, offer or window) and use engagement numbers only if asked.
 
 extra_evidence: list every comparison, video segment, ad, referenced delivery or limit you rely
-on that is not already one of the option report ids, with a short factual detail.
+on that is not already one of the option report ids, with a short factual detail. When the question
+asks about a second metric that an option lists under extra_secondary_metrics (a separate audit or
+review), cite that report id here.

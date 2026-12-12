@@ -186,13 +186,6 @@ def finalize(ds, req: dict, spec, out: NarrativeOut, pack: dict, alloc) -> dict:
     tests = pack.get("tests") or []
     comps = []
     extra = [{"source_id": e.source_id, "detail": e.detail} for e in out.extra_evidence]
-    # Cite separate safety/routing audit reports when options carry extra secondary metrics
-    # referenced in the question (e.g. live-mode misrouting review alongside a first-attempt floor).
-    q_low = (req.get("question") or "").lower()
-    if any(k in q_low for k in ("live-mode", "separate", "both safety")):
-        for o in pack.get("options") or []:
-            for ex in o.get("extra_secondary_metrics") or []:
-                extra.append({"source_id": ex["report_id"], "detail": None})
     if want["comparisons"]:
         for c in out.comparisons:
             if c.status == "analyzed":
