@@ -1,1 +1,19 @@
 .env
+
+# Hackathon transcript and submission files (never push)
+log.txt
+**/log.txt
+agent-trace/
+**/agent-trace/
+*.zip
+/output.csv
+submission-stage/
+
+# HackerRank's dataset (26 MB): re-clone from
+# https://github.com/interviewstreet/hackerrank-orchestrate-december26
+dataset/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
