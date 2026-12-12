@@ -3,11 +3,41 @@ reasons or the question). Code finds the rules; the LLM judges each ad against i
 description; a 'false' or 'unknown' verdict blocks that (ad, scope) today (cap 0)."""
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
 import re
 
+import config
 from data import visibility as V
 from tools import evidence as E
+
+RULE_CHECKS_FILE = config.CACHE_DIR / "rule_checks.json"
+
+
+def rule_check_key(ad_id: str, requirement: str, window: str) -> str:
+    """Key of one targeted media check (creative_cache/rule_checks.py) for an ad, a rule and the
+    part of the video that played ("" when the whole creative counts)."""
+    return hashlib.sha256(json.dumps([ad_id, requirement, window]).encode("utf-8")).hexdigest()[:16]
+
+
+@functools.lru_cache(maxsize=1)
+def rule_checks() -> dict:
+    try:
+        return json.loads(RULE_CHECKS_FILE.read_text(encoding="utf-8")).get("checks", {})
+    except (OSError, ValueError):
+        return {}
+
+
+def visual_check(ds, req: dict, cand: dict) -> dict | None:
+    """The cached answer of a vision model that saw this ad's media and was asked this rule."""
+    window = ""
+    if cand.get("played_window_only"):
+        window = (played_window(ds, req, cand["scope_id"], cand["ad_id"]) or {}).get("window") or ""
+    hit = rule_checks().get(rule_check_key(cand["ad_id"], cand["requirement"], window))
+    if not hit:
+        return None
+    return {k: hit.get(k) for k in ("compliant", "evidence", "reference", "played_window", "model")}
 
 _BOILER = [re.compile(p, re.I) for p in (
     r"^Placement approval for this variant and segment\.?$",
@@ -157,6 +187,9 @@ def judge_gates(rc, req: dict, candidates: list[dict], tc) -> list[dict]:
         tc.calls.append({"name": "inspect_creative", "args": {"ad_id": cand["ad_id"]},
                          "result_ids": [cand["ad_id"]], "ms": 0})
         payload = {"as_of": req["as_of"], "rule": cand, "creative": facts}
+        seen = visual_check(rc.ds, req, cand)
+        if seen:
+            payload["visual_check"] = seen
         messages = [{"role": "system", "content": load_prompt("_system")},
                     {"role": "user", "content": load_prompt("creative_gate") + "\n\nINPUT:\n" +
                      json.dumps(payload, ensure_ascii=False, default=str)}]

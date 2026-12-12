@@ -10,7 +10,8 @@ import time
 from pathlib import Path
 
 import config
-from llm.client import parse_json_text
+from llm.client import (ProviderCallFailed, QuotaExhausted, classify_error, http_status,  # noqa: F401
+                        parse_json_text, safe_error)
 from llm.prompts import load_prompt
 
 
@@ -59,24 +60,10 @@ def sample_frames(path: Path, every_s: float = 0.5, max_frames: int = 80) -> lis
     return out
 
 
-class QuotaExhausted(RuntimeError):
-    """The daily request quota is used up: retrying today cannot succeed."""
-
-
-def _error_kind(exc: Exception) -> str:
-    """Classify an API error without printing its text (messages can echo request details)."""
-    code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
-    text = str(exc)
-    if code == 429 and "perday" in text.replace(" ", "").lower():
-        return "daily_quota"
-    if code in (429, 500, 502, 503, 504) or "timed out" in text.lower() or "timeout" in type(exc).__name__.lower():
-        return "retry"
-    if code in (400, 401, 403, 404):
-        return "fatal"
-    return "retry"
-
-
 class VisionClient:
+    """Gemini calls for media. GEMINI_VISION_MODEL lists models tried in order: when one's daily
+    quota is used up, or it is overloaded on every retry, the next one takes over."""
+
     def __init__(self, min_interval_s: float = 13.0, timeout_s: float = 240.0):
         from google import genai
         from google.genai import types
@@ -88,19 +75,19 @@ class VisionClient:
         self.models = config.vision_models()
         if not self.models:
             raise RuntimeError("GEMINI_VISION_MODEL is not set in .env")
-        self.model = self.models[0]
-        self.exhausted: list[str] = []
+        self.pos = 0
         self.min_interval_s = min_interval_s
         self._last = 0.0
 
-    def _next_model(self) -> bool:
-        """The current model's daily quota is used up: move to the next listed model, if any."""
-        self.exhausted.append(self.model)
-        rest = [m for m in self.models if m not in self.exhausted]
-        if not rest:
+    @property
+    def model(self) -> str:
+        return self.models[self.pos]
+
+    def _next_model(self, why: str) -> bool:
+        if self.pos + 1 >= len(self.models):
             return False
-        print(f"daily quota used up for {self.model}; continuing with {rest[0]}", flush=True)
-        self.model = rest[0]
+        print(f"{why} for {self.model}; continuing with {self.models[self.pos + 1]}", flush=True)
+        self.pos += 1
         return True
 
     def _throttle(self) -> None:
@@ -109,12 +96,12 @@ class VisionClient:
             time.sleep(wait)
         self._last = time.time()
 
-    def _generate(self, contents: list) -> tuple[dict, dict]:
+    def _generate(self, contents: list, attempts: int = 6) -> tuple[dict, dict]:
         from google.genai import types
         delay = 15.0
         last = None
         attempt = 0
-        while attempt < 6:
+        while attempt < attempts:
             attempt += 1
             self._throttle()
             try:
@@ -129,65 +116,86 @@ class VisionClient:
                          "thinking_tokens": thinking}
                 return parse_json_text(resp.text), usage
             except Exception as exc:
-                kind = _error_kind(exc)
-                if kind == "daily_quota":
-                    if self._next_model():
+                kind = classify_error(exc)
+                if kind == "exhausted":
+                    if self._next_model("daily quota used up"):
                         attempt = 0  # a fresh model gets its own retries
                         continue
                     raise QuotaExhausted("daily request quota used up for every listed model") from None
                 if kind == "fatal":
-                    raise RuntimeError(f"vision call failed: {type(exc).__name__} {getattr(exc, 'code', '')}") from None
-                last = exc  # 429 per minute / 5xx / timeout: back off and retry
+                    raise ProviderCallFailed(f"vision call failed: {safe_error(exc)}") from None
+                last = exc  # per-minute 429, 5xx, timeout, unparsable JSON: back off and retry
+                if attempt >= attempts:
+                    break
                 time.sleep(delay)
                 delay = min(delay * 2, 120)
-        raise RuntimeError(f"vision call failed: {type(last).__name__} {getattr(last, 'code', '')}")
+        if http_status(last) in (500, 502, 503, 504) and self._next_model("overloaded on every retry"):
+            return self._generate(contents, attempts)
+        raise ProviderCallFailed(f"vision call failed: {safe_error(last)}")
 
-    def describe_image(self, path: Path) -> tuple[dict, dict]:
-        from google.genai import types
-        mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
-        part = types.Part.from_bytes(data=path.read_bytes(), mime_type=mime)
-        return self._generate([part, load_prompt("describe_image")])
-
-    def describe_video(self, path: Path) -> tuple[dict, dict, str]:
-        """Returns (description, usage, method). Tries the Files API first, then sampled frames."""
+    def _upload(self, path: Path):
+        f = self.client.files.upload(file=str(path))
+        for _ in range(60):
+            state = str(getattr(getattr(f, "state", None), "name", getattr(f, "state", "")))
+            if "ACTIVE" in state:
+                return f
+            if "FAILED" in state:
+                break
+            time.sleep(2)
+            f = self.client.files.get(name=f.name)
         try:
-            f = self.client.files.upload(file=str(path))
-            try:
-                for _ in range(60):
-                    state = getattr(getattr(f, "state", None), "name", str(getattr(f, "state", "")))
-                    if "ACTIVE" in str(state):
-                        break
-                    if "FAILED" in str(state):
-                        raise RuntimeError("file processing failed")
-                    time.sleep(2)
-                    f = self.client.files.get(name=f.name)
-                desc, usage = self._generate([f, load_prompt("describe_video")])
-                return desc, usage, "files_api"
-            finally:
+            self.client.files.delete(name=f.name)
+        except Exception:
+            pass
+        raise ProviderCallFailed("vision upload failed: file processing did not finish")
+
+    def ask_media(self, paths: list[Path], prompt: str) -> tuple[dict, dict, str]:
+        """One JSON answer about the given media. Images go inline; videos through the Files API
+        (deleted afterwards). If an upload or the call fails, videos are sent as labelled frames."""
+        from google.genai import types
+        uploaded = []
+        try:
+            parts: list = []
+            for p in paths:
+                if p.suffix.lower() == ".mp4":
+                    uploaded.append(self._upload(p))
+                    parts.append(uploaded[-1])
+                else:
+                    parts.append(_image_part(p))
+            out, usage = self._generate(parts + [prompt])
+            return out, usage, "files_api" if uploaded else "inline_image"
+        except QuotaExhausted:
+            raise
+        except Exception:
+            if not any(p.suffix.lower() == ".mp4" for p in paths):
+                raise
+        finally:
+            for f in uploaded:
                 try:
                     self.client.files.delete(name=f.name)
                 except Exception:
                     pass
-        except QuotaExhausted:
-            raise
-        except Exception:
-            from google.genai import types
-            parts: list = []
-            for t, jpg in sample_frames(path):
+        parts = []
+        for p in paths:
+            if p.suffix.lower() != ".mp4":
+                parts.append(_image_part(p))
+                continue
+            parts.append(f"Frames of {p.name}:")
+            for t, jpg in sample_frames(p):
                 parts.append(f"Frame at {int(t // 60):02d}:{t % 60:04.1f}")
                 parts.append(types.Part.from_bytes(data=jpg, mime_type="image/jpeg"))
-            parts.append(load_prompt("describe_video") + "\nThe frames above were sampled at regular intervals and"
-                         " are labelled with their timestamps; there is no audio, so leave audio_summary empty.")
-            desc, usage = self._generate(parts)
-            return desc, usage, "frames"
+        out, usage = self._generate(parts + [prompt + "\nVideos above are given as frames sampled at regular "
+                                                      "intervals, labelled with their timestamps; there is no audio."])
+        return out, usage, "frames"
+
+
+def _image_part(path: Path):
+    from google.genai import types
+    mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
+    return types.Part.from_bytes(data=path.read_bytes(), mime_type=mime)
 
 
 def describe(vc: VisionClient, path: Path) -> tuple[dict, dict, str]:
-    if path.suffix.lower() == ".mp4":
-        return vc.describe_video(path)
-    desc, usage = vc.describe_image(path)
-    return desc, usage, "inline_image"
-
-
-def dumps(obj) -> str:
-    return json.dumps(obj, ensure_ascii=False)
+    """Generic description of one media file for cache/creatives.json."""
+    prompt = load_prompt("describe_video" if path.suffix.lower() == ".mp4" else "describe_image")
+    return vc.ask_media([path], prompt)

@@ -20,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import config  # noqa: E402
 from data.loader import load_dataset  # noqa: E402
-from llm.vision import QuotaExhausted, VisionClient, describe, video_duration_s  # noqa: E402
+from llm.vision import ProviderCallFailed, QuotaExhausted, VisionClient, describe, video_duration_s  # noqa: E402
 
 USAGE_LOG = config.CACHE_DIR / "vision_calls.jsonl"
 
@@ -84,8 +84,11 @@ def main(argv=None) -> int:
         except QuotaExhausted:
             print("stopped: the daily request quota is used up; rerun later to resume")
             break
+        except ProviderCallFailed as exc:  # its message holds the error type and status only
+            print(f"failed: {rel}: {exc}")
+            continue
         except Exception as exc:
-            print(f"failed: {rel}: {exc if str(exc).startswith('vision call failed') else type(exc).__name__}")
+            print(f"failed: {rel}: {type(exc).__name__}")
             continue
         if kind == "video" and entry.get("duration_s"):
             desc["duration_s_measured"] = entry["duration_s"]

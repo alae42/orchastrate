@@ -178,3 +178,66 @@ Written for the interview: each entry says what I decided, the evidence, and the
   element (opening shot, copy sentence, message), the answer carries both a proposed comparison
   and a creative recommendation. A question that only asks whether existing creative may run,
   travel or stay the same gets no creative recommendation.
+
+## D14. The agent checks its own output before it leaves (two self-checks)
+
+- **Numbers in the plan text.** After writing, the narrative's rationale, findings and reasons are
+  scanned. Every number must trace to the evidence pack or to a tool result, allowing for the
+  writer's rounding (54.05 may appear as 54.1). If any number does not trace, the writer gets one
+  repair round listing those numbers, and the repair is kept only if it leaves fewer of them. The
+  evaluator's R5 check uses the same helper (`tools/numbers.py`), so agent and evaluator apply one
+  rule.
+- **Dollar amounts the spec ignored.** A dollar amount written in the question that the spec, the
+  budget and the request columns never use is usually a missed term. On the samples, Groq missed
+  the "$25-per-arm minimum" of case_637. The spec model is shown each such amount in context and
+  asked once to correct or confirm its spec; the sanitizer re-checks the result. "Per $100" is a
+  rate unit and is skipped. On the samples this fires on 1 case in 37.
+- **Evidence pack additions found by the evaluator.** On the samples, 7 of 37 rationales held
+  numbers the model had worked out itself:
+  - points over the limit for failing options: the pack only had a negative `points_below_limit`;
+  - funnel shares ("54.05% of order starts reached delivery").
+  Both are now computed in code (`points_over_limit`, `points_below_floor`, `event_shares_pct`).
+
+## D15. Targeted media checks for the creative rules (Gemini, once, cached)
+
+- The generic description of each file is written without knowing the rules, and 50 of the 88
+  were written by Flash-Lite because the free-tier quotas forced it. A rule such as "must visibly
+  show a light upper and a contrasting Swoosh" is answered better by a model that looks at the
+  media and is asked that exact question.
+- `creative_cache/rule_checks.py` collects every in-force limit whose reason states a creative
+  requirement (the same candidates the gates use): 94 checks over 48 ads in 51 requests, 40 of
+  them limited to the part of the video that played. It asks Gemini once per ad and caches the
+  answers in `cache/rule_checks.json`.
+- The gate judge (DeepSeek, with reasoning) receives this `visual_check` next to the description
+  and follows a clear true/false unless a specific detail in the description contradicts it.
+  Gemini stays media-only; the text model never sees pixels.
+
+## D16. Each role lists fallback models; the free tiers were measured, not assumed
+
+- `<ROLE>_MODEL` takes a list of `provider:model` entries. When one is used up (a 429 whose quota
+  is per day, or a 402 for an empty prepaid balance), the next takes over for the rest of the run.
+  Per-minute 429s wait for `retry-after` and keep trying; outages give up after 6 tries.
+- Groq's free tier (`gpt-oss-120b`) read the samples as accurately as DeepSeek (37/37
+  allocations). But it allows 8,000 tokens per minute (about 2.7 specs per minute, so 3 h for 500)
+  and 200,000 tokens per day. The sample runs alone used about 136,000, so it cannot carry 500
+  specs in a day. DeepSeek stays the spec model and Groq is its fallback, free capacity if the
+  DeepSeek balance runs out mid-run.
+- `<PROVIDER>_TPM` caps `max_tokens` so the prompt plus `max_tokens` fits the per-minute limit; a
+  prompt too large for any answer fails clearly instead of being refused.
+
+## D17. Cleanup from a four-angle review (reuse, simplification, efficiency, altitude)
+
+- One error classifier (`llm/client.classify_error`) for both SDKs: it reads `status_code` before
+  `code`, because openai's `.code` is a string. It is used by the text and vision clients, so
+  quota, retry and fatal decisions cannot drift apart. One `safe_error` (type and status only)
+  replaces three hand-written versions, and `ProviderCallFailed` replaces matching on message text.
+- One role resolver (`config.role_models`) replaces the judge-only special cases. It is used by the
+  client, the key check and `--check`, which now test-calls every model the run would use.
+- One cost function (`config.estimate_cost`) for the client and the usage report. The report's
+  off-peak sentence is built from `llm/prices.json`, not repeated in code. The reasoning-off switch
+  is a per-provider table (`config.REASONING_OFF_BODY`), not an `if provider == ...` in the client.
+- The vision client tracks a position in its model list. It no longer sleeps before giving up,
+  and it moves past a model that is overloaded on every retry. One `ask_media` serves both the
+  descriptions and the rule checks.
+- The booking mode no longer turns unknown values into "standard". An unknown mode fails
+  validation, so the repair round asks again instead of filling a block booking as standard.

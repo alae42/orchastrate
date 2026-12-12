@@ -34,6 +34,18 @@ def funnel_counts(ds, req: dict, opt: Option) -> dict:
     return totals
 
 
+def event_shares(counts: dict) -> dict:
+    """Share of each larger event count that reached each smaller one (funnel conversion), so the
+    writer can quote "54.05% of order starts reached delivery" without doing arithmetic."""
+    known = {e: c for e, c in counts.items() if isinstance(c, int) and c > 0}
+    out = {}
+    for a, ca in known.items():
+        for b, cb in known.items():
+            if a != b and cb <= ca:
+                out[f"{b} / {a}"] = _r(100 * cb / ca)
+    return out
+
+
 def headroom(opt: Option, req: dict) -> dict:
     if opt.sec_status != V.CONFIRMED or not opt.sec_den:
         return {}
@@ -42,6 +54,8 @@ def headroom(opt: Option, req: dict) -> dict:
     if op.startswith("<"):
         tol = math.floor(Fraction(str(lim)) * den / 100)
         out["points_below_limit"] = _r(lim - 100 * num / den)
+        if 100 * num / den > lim:  # failing options: the gap as the text states it, a positive number
+            out["points_over_limit"] = _r(100 * num / den - lim)
         out["max_events_tolerated_in_cohort"] = int(tol)
         out["additional_events_before_fail"] = int(tol - num)
         out["rate_if_one_more_event_pct"] = _r(100 * (num + 1) / den)
@@ -50,6 +64,8 @@ def headroom(opt: Option, req: dict) -> dict:
     else:
         need = math.ceil(Fraction(str(lim)) * den / 100)
         out["points_above_floor"] = _r(100 * num / den - lim)
+        if 100 * num / den < lim:
+            out["points_below_floor"] = _r(lim - 100 * num / den)
         out["min_passing_needed_in_cohort"] = int(need)
         out["failures_allowed_before_missing_floor"] = int(num - need)
         out["rate_if_one_fewer_pass_pct"] = _r(100 * (num - 1) / den)
@@ -89,7 +105,8 @@ def option_row(ds, req: dict, opt: Option, alloc) -> dict:
         "cap_room_after_allocation_usd": (_r(caps.effective - funded) if caps and caps.effective != float("inf") else None),
         "engagement": {"impressions": imps, "clicks": clicks, "ctr_pct": _r(100 * clicks / imps) if imps else None,
                        "interaction_rate_pct": _r(100 * inter / imps) if imps else None},
-        "event_counts": funnel_counts(ds, req, opt),
+        "event_counts": (counts := funnel_counts(ds, req, opt)),
+        "event_shares_pct": event_shares(counts),
         "secondary_headroom": headroom(opt, req),
         "pending": pending_info(req, opt),
     }

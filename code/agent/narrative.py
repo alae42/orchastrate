@@ -16,6 +16,7 @@ from llm.prompts import load_prompt
 from tools import evidence as E
 from tools import feasibility
 from tools import pack as P
+from tools.numbers import collect_numbers, untraced, with_roundings
 from tools.registry import TOOLS, openai_tool_specs
 
 _ASK_COMPARE = re.compile(r"\b(test|comparison|compare|arm|arms|experiment|A/B|split)\b", re.I)
@@ -104,19 +105,48 @@ def write_narrative(rc, req: dict, spec, options, alloc, tc) -> tuple[dict, dict
                 {"role": "user", "content": load_prompt("write_plan") + "\n\nINPUT:\n" +
                  json.dumps(pack, ensure_ascii=False, separators=(",", ":"), default=str)}]
 
+    tool_results: list = []
+
     def run_tool(name: str, args: dict):
         if name not in _NARRATIVE_TOOLS:
             return {"error": f"unknown tool {name}"}
         allowed = set(TOOLS[name]["params"])
-        return tc.call(name, **{k: v for k, v in (args or {}).items() if k in allowed})
+        result = tc.call(name, **{k: v for k, v in (args or {}).items() if k in allowed})
+        tool_results.append(result)
+        return result
 
     obj, usage, raw, tool_log = rc.llm.chat_tools_json(
         "narrative", messages, openai_tool_specs(_NARRATIVE_TOOLS), run_tool,
         validator=NarrativeOut.model_validate, case_id=req["case_id"], max_rounds=4, max_tokens=16000)
+    tool_numbers = collect_numbers(tool_results, set())
+    accepted = with_roundings(collect_numbers(pack, set()) | tool_numbers | {0.0, 1.0, 2.0, 100.0})
+    check = {"untraced_before": _untraced_numbers(obj, accepted)}
+    if check["untraced_before"]:
+        # Self-check: every number must come from the evidence. One repair round, kept only if it helps.
+        fix = messages + [{"role": "assistant", "content": raw[:8000]},
+                          {"role": "user", "content": "These numbers in your answer do not appear in the INPUT pack: "
+                           + ", ".join(f"{n:g}" for n in check["untraced_before"])
+                           + ". Copy numbers from the pack exactly (or from tool results), or drop the claim. "
+                             "Return the full corrected JSON object."}]
+        try:
+            obj2, usage2, raw2 = rc.llm.chat_json("narrative", fix, validator=NarrativeOut.model_validate,
+                                                  case_id=req["case_id"], max_tokens=16000, repairs=0)
+            usage = usage + usage2
+            check["untraced_after"] = _untraced_numbers(obj2, accepted)
+            if len(check["untraced_after"]) < len(check["untraced_before"]):
+                obj, raw = obj2, raw2
+                check["repaired"] = True
+        except Exception as exc:  # keep the first answer; the evaluator still reports the numbers
+            check["repair_error"] = type(exc).__name__
     narrative = finalize(rc.ds, req, spec, obj, pack, alloc)
     return narrative, {"pack_chars": len(messages[1]["content"]), "raw": raw, "parsed": obj.model_dump(),
                        "tool_calls": tool_log, "usage": usage, "wants": pack["wants"], "tests": pack["tests"],
-                       "pack": pack}
+                       "pack": pack, "tool_numbers": sorted(tool_numbers), "number_check": check}
+
+
+def _untraced_numbers(out: NarrativeOut, accepted: set) -> list[float]:
+    texts = [out.rationale] + [c.finding or "" for c in out.comparisons] + [r.reason or "" for r in out.creative_recommendations]
+    return sorted({n for t in texts for n in untraced(t, accepted)})
 
 
 def finalize(ds, req: dict, spec, out: NarrativeOut, pack: dict, alloc) -> dict:

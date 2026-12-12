@@ -101,8 +101,50 @@ def extract_spec(rc, req: dict, tc, scopes: list[dict]) -> tuple[RequestSpec, di
     spec, usage, raw = rc.llm.chat_json("spec", messages, validator=RequestSpec.model_validate,
                                         case_id=req["case_id"], max_tokens=12000)
     spec, notes = sanitize_spec(rc.ds, req, spec)
+    missed = unaccounted_amounts(req, spec)
+    review = {"unaccounted_amounts": [a for a, _ in missed]}
+    if missed:
+        # Self-check: a dollar amount the client wrote that the spec never uses is often a missed
+        # term (a per-arm test price, a fee, a signed quote). Ask once; keep the answer if it parses.
+        listing = "\n".join(f"- ${a:g} (context: \"...{ctx}...\")" for a, ctx in missed)
+        follow = messages + [{"role": "assistant", "content": raw[:8000]},
+                             {"role": "user", "content": "These dollar amounts in the client's question are not used "
+                              "anywhere in your spec:\n" + listing + "\nIf one of them is a term the spec should carry "
+                              "(a test price per arm, a fee, a signed quote, a cap, a value per outcome, an incentive), "
+                              "return the corrected full spec JSON. If none is, return the same spec unchanged."}]
+        try:
+            spec2, usage2, raw2 = rc.llm.chat_json("spec", follow, validator=RequestSpec.model_validate,
+                                                   case_id=req["case_id"], max_tokens=12000, repairs=0)
+            usage = usage + usage2
+            spec, notes2 = sanitize_spec(rc.ds, req, spec2)
+            raw, notes = raw2, notes + notes2
+            review["after"] = [a for a, _ in unaccounted_amounts(req, spec)]
+        except Exception as exc:  # keep the first spec
+            review["error"] = type(exc).__name__
     return spec, {"raw": raw, "parsed": spec.model_dump(), "sanity_notes": notes, "usage": usage,
-                  "input_chars": len(messages[1]["content"])}
+                  "input_chars": len(messages[1]["content"]), "amount_review": review}
+
+
+_AMOUNT_RE = re.compile(r"(?<!per )\$\s?(\d[\d,]*(?:\.\d+)?)")  # "per $100" is a rate unit, not a term
+
+
+def unaccounted_amounts(req: dict, spec: RequestSpec) -> list[tuple[float, str]]:
+    """Dollar amounts in the question that the spec and the request columns do not use."""
+    from tools.numbers import collect_numbers
+    used = collect_numbers(spec.model_dump(exclude={"sub_questions", "extra_outputs", "notes"}), set())
+    for k in ("budget_usd", "outcome_value_usd", "incentive_cost_usd"):
+        try:
+            used.add(round(float(req.get(k)), 2))
+        except (TypeError, ValueError):
+            pass
+    q = req["question"]
+    out, seen = [], set()
+    for m in _AMOUNT_RE.finditer(q):
+        a = float(m.group(1).replace(",", ""))
+        if round(a, 2) not in used and a not in seen:
+            seen.add(a)
+            out.append((a, q[max(0, m.start() - 70): m.end() + 50].replace('"', "'")))
+    return out
 
 
 def _source_text(ds, req: dict, source: str | None) -> tuple[str, dict | None]:

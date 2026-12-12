@@ -20,17 +20,17 @@ _JSON_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 
 
 def missing_keys(roles: tuple[str, ...] = ("text",)) -> list[str]:
+    """Key and model variables a run needs: every provider listed for the text roles (and the judge)."""
     missing = []
-    role_names = ["spec", "gate", "narrative"] + (["judge"] if "judge" in roles else [])
-    for role in role_names:
-        p = config.role_provider(role)
-        var = config.PROVIDER_KEY_VAR.get(p, f"{p.upper()}_API_KEY")
-        if not config.has_key(var) and var not in missing:
-            missing.append(var)
-        if config.role_model_override(role) is None and config.model_for_provider(p) is None:
-            if f"{p.upper()}_MODEL" not in missing:
-                missing.append(f"{p.upper()}_MODEL")
-    return missing
+    for role in ["spec", "gate", "narrative"] + (["judge"] if "judge" in roles else []):
+        for provider, model in config.role_models(role):
+            missing.append(config.PROVIDER_KEY_VAR.get(provider, f"{provider.upper()}_API_KEY"))
+            if not config.has_key(missing[-1]):
+                continue
+            missing.pop()
+            if not model:
+                missing.append(f"{provider.upper()}_MODEL")
+    return list(dict.fromkeys(missing))
 
 
 def parse_json_text(text: str):
@@ -53,13 +53,59 @@ class LLMError(RuntimeError):
     pass
 
 
+class QuotaExhausted(LLMError):
+    """A provider's daily quota or prepaid balance is used up: retrying today cannot succeed."""
+
+
+class ProviderCallFailed(LLMError):
+    """A call failed after its retries. The message holds the error type and HTTP status only, so it
+    is safe to print (provider messages can echo request details)."""
+
+
+def http_status(exc) -> int | None:
+    """HTTP status of an SDK error. openai's `.code` is a string error code, so status_code comes first;
+    google-genai keeps the status in `.code`."""
+    for v in (getattr(exc, "status_code", None), getattr(exc, "code", None),
+              getattr(getattr(exc, "response", None), "status_code", None)):
+        if isinstance(v, int):
+            return v
+    return None
+
+
+def classify_error(exc) -> str:
+    """'exhausted' (daily quota or balance: stop, or move to the next listed model), 'fatal'
+    (retrying cannot help) or 'retry' (per-minute limits, 5xx, timeouts, dropped connections).
+    Shared by the text client and the vision client."""
+    status = http_status(exc)
+    text = str(exc).lower().replace(" ", "")
+    if status == 402 or (status == 429 and ("perday" in text or "(tpd)" in text or "(rpd)" in text)):
+        return "exhausted"
+    if status in (400, 401, 403, 404, 413, 422):
+        return "fatal"
+    return "retry"
+
+
+def safe_error(exc) -> str:
+    """Error type and status only, never the message text."""
+    status = http_status(exc)
+    return f"{type(exc).__name__}{f' {status}' if status else ''}"
+
+
+def _retry_after(exc) -> float | None:
+    try:
+        return float(exc.response.headers.get("retry-after"))
+    except (AttributeError, TypeError, ValueError):
+        return None
+
+
 class LLMClient:
     def __init__(self, run_dir: Path | None = None, fresh: bool = False):
         self.run_dir = Path(run_dir) if run_dir else None
         self.fresh = fresh
         self._clients: dict[str, object] = {}
         self._lock = threading.Lock()
-        self._models: dict[str, str] = {}
+        self._models: dict[str, list[str]] = {}
+        self._role_pos: dict[str, int] = {}
         config.LLM_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
     # ---- provider plumbing --------------------------------------------------------------
@@ -76,16 +122,35 @@ class LLMClient:
             return self._clients[provider]
 
     def model_for_role(self, role: str) -> tuple[str, str]:
-        provider = config.role_provider(role)
-        model = (config.role_model_override(role)
-                 or config.model_for_provider(provider, "vision" if role.startswith("describe") else "text"))
+        """The role's current (provider, model): the first entry of <ROLE>_MODEL not yet used up."""
+        chain = config.role_models(role)
+        with self._lock:
+            pos = self._role_pos.get(role, 0)
+        if pos >= len(chain):
+            raise QuotaExhausted(f"every model listed for {role} is used up")
+        provider, model = chain[pos]
         if not model:
             raise LLMError(f"No model configured for provider {provider}: set {provider.upper()}_MODEL in .env")
-        self._models[role] = f"{provider}:{model}"
+        with self._lock:
+            used = self._models.setdefault(role, [])
+            if f"{provider}:{model}" not in used:
+                used.append(f"{provider}:{model}")
         return provider, model
 
+    def _advance(self, role: str, provider: str, model: str) -> bool:
+        """Move the role past a used-up (provider, model), once even if several threads hit it."""
+        chain = config.role_models(role)
+        with self._lock:
+            pos = self._role_pos.get(role, 0)
+            if pos < len(chain) and chain[pos] == (provider, model):
+                pos += 1
+                self._role_pos[role] = pos
+                if pos < len(chain):
+                    print(f"  {role}: {provider}:{model} used up; continuing with {chain[pos][0]}:{chain[pos][1]}", flush=True)
+            return pos < len(chain)
+
     def models_used(self) -> dict:
-        return dict(self._models)
+        return {role: ",".join(used) for role, used in self._models.items()}
 
     # ---- logging ---------------------------------------------------------------------------
     def _log(self, record: dict) -> None:
@@ -97,50 +162,44 @@ class LLMClient:
             with open(self.run_dir / "llm_calls.jsonl", "a", encoding="utf-8") as fh:
                 fh.write(line + "\n")
 
-    @staticmethod
-    def estimate_cost(provider: str, in_tok: int, cached_tok: int, out_tok: int,
-                      model: str | None = None, ts: str | None = None) -> float:
-        p = config.prices_for(provider, model, ts)
-        fresh_in = max(0, in_tok - cached_tok)
-        return round((fresh_in * p["input"] + cached_tok * p.get("cached_input", p["input"]) + out_tok * p["output"]) / 1e6, 8)
-
     # ---- raw call with retries and cache ---------------------------------------------------
     def _create(self, provider: str, model: str, payload: dict) -> dict:
-        from openai import APIConnectionError, APITimeoutError, InternalServerError, RateLimitError
+        from openai import APIError, RateLimitError
         client = self._client(provider)
         delay = 2.0
         last_exc = None
-        attempt = 0
-        while attempt < 40:
-            attempt += 1
+        for attempt in range(1, 41):
             try:
-                resp = client.chat.completions.create(model=model, **payload)
-                return resp.model_dump()
-            except RateLimitError as exc:
+                return client.chat.completions.create(model=model, **payload).model_dump()
+            except APIError as exc:
+                kind = classify_error(exc)
+                if kind == "exhausted":
+                    raise QuotaExhausted(f"{provider}:{model} quota or balance used up") from None
+                if kind == "fatal":
+                    raise
                 last_exc = exc
-                text = str(exc).lower().replace(" ", "")
-                if "perday" in text or "(tpd)" in text or "(rpd)" in text:
-                    raise LLMError(f"{provider} daily quota used up") from None
-                # per-minute limit: wait as the provider asks, and keep trying (free tiers are slow)
-                wait = None
-                try:
-                    wait = float(exc.response.headers.get("retry-after"))
-                except (AttributeError, TypeError, ValueError):
-                    pass
+                if not isinstance(exc, RateLimitError) and attempt >= 6:
+                    break  # an outage: give up after 6 tries; a per-minute limit: keep waiting
+                wait = _retry_after(exc) if isinstance(exc, RateLimitError) else None
                 time.sleep(min(max(wait or delay, 1.0), 90.0))
                 delay = min(delay * 2, 60)
-            except (APIConnectionError, APITimeoutError, InternalServerError) as exc:
-                last_exc = exc
-                if attempt >= 6:
-                    break
-                time.sleep(delay)
-                delay = min(delay * 2, 60)
-        raise LLMError(f"{provider} call failed after retries: {type(last_exc).__name__}")
+        raise ProviderCallFailed(f"{provider} call failed after retries: {safe_error(last_exc)}")
 
     def complete(self, role: str, messages: list[dict], *, case_id: str | None = None, json_mode: bool = True,
                  tools: list[dict] | None = None, max_tokens: int = 4000, temperature: float = 0.0) -> tuple[dict, dict]:
-        """One chat completion. Returns (message dict, usage record)."""
-        provider, model = self.model_for_role(role)
+        """One chat completion. Returns (message dict, usage record). When the role's model is used
+        up (daily quota, balance), the next model listed in <ROLE>_MODEL takes over."""
+        while True:
+            provider, model = self.model_for_role(role)
+            try:
+                return self._complete_with(role, provider, model, messages, case_id=case_id, json_mode=json_mode,
+                                           tools=tools, max_tokens=max_tokens, temperature=temperature)
+            except QuotaExhausted:
+                if not self._advance(role, provider, model):
+                    raise
+
+    def _complete_with(self, role: str, provider: str, model: str, messages: list[dict], *, case_id, json_mode,
+                       tools, max_tokens, temperature) -> tuple[dict, dict]:
         payload: dict = {"messages": messages, "temperature": temperature, "max_tokens": max_tokens}
         if json_mode and not tools:
             payload["response_format"] = {"type": "json_object"}
@@ -148,11 +207,13 @@ class LLMClient:
             payload["tools"] = tools
         tpm = config.tokens_per_minute(provider)
         if tpm:  # keep prompt + max_tokens under the per-minute limit, or the request is refused
-            prompt_est = len(json.dumps(messages, ensure_ascii=False)) // 3 + 200
-            payload["max_tokens"] = max(1000, min(max_tokens, tpm - prompt_est))
-        if provider == "deepseek" and role in config.reasoning_off_roles():
-            # DeepSeek's switch for its reasoning models: answer directly, no reasoning tokens.
-            payload["extra_body"] = {"thinking": {"type": "disabled"}}
+            prompt_est = sum(len(str(m.get("content") or "")) + 40 for m in messages) // 3 + 200  # conservative
+            room = tpm - prompt_est
+            if room < 512:  # no useful answer fits: fail clearly instead of sending a refused request
+                raise LLMError(f"{provider}: prompt too large for its {tpm} tokens-per-minute limit")
+            payload["max_tokens"] = min(max_tokens, room)
+        if role in config.reasoning_off_roles() and provider in config.REASONING_OFF_BODY:
+            payload["extra_body"] = config.REASONING_OFF_BODY[provider]
         key_src = json.dumps({"p": provider, "m": model, "v": config.PROMPT_VERSION, **payload},
                              sort_keys=True, ensure_ascii=False, default=str)
         key = hashlib.sha256(key_src.encode("utf-8")).hexdigest()
@@ -177,13 +238,13 @@ class LLMClient:
         thinking = max(out_tok - visible_out, reasoning)
         cached = int(usage.get("prompt_cache_hit_tokens") or (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
         ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        choice = (data.get("choices") or [{}])[0]
         record = {"ts": ts, "case_id": case_id, "role": role,
                   "provider": provider, "model": model, "input_tokens": in_tok, "output_tokens": out_tok,
-                  "thinking_tokens": thinking, "finish_reason": (data.get("choices") or [{}])[0].get("finish_reason"),
+                  "thinking_tokens": thinking, "finish_reason": choice.get("finish_reason"),
                   "cached_tokens": cached, "latency_ms": latency, "cache_hit": cache_hit,
-                  "est_cost_usd": 0.0 if cache_hit else self.estimate_cost(provider, in_tok, cached, out_tok, model, ts)}
+                  "est_cost_usd": 0.0 if cache_hit else config.estimate_cost(provider, model, ts, in_tok, cached, out_tok)}
         self._log(record)
-        choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
         msg["_finish_reason"] = choice.get("finish_reason")
         return msg, record

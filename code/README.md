@@ -24,12 +24,14 @@ cp code/.env.example .env        # at the REPOSITORY ROOT, then fill it in
 | Variable | Purpose |
 |---|---|
 | `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` | text roles: request spec, creative gates, narrative, evaluator judge |
-| `JUDGE_MODEL` | optional: another model for the evaluator judge, so it does not grade its own model's text |
-| `GEMINI_API_KEY`, `GEMINI_VISION_MODEL` | media only: one-time image/video descriptions (`cache/creatives.json`); a comma-separated list moves to the next model when one's free-tier daily quota runs out |
-| `LLM_TEXT_PROVIDER`, `JUDGE_PROVIDER`, `MAX_WORKERS` | optional switches |
+| `SPEC_MODEL`, `GATE_MODEL`, `NARRATIVE_MODEL`, `JUDGE_MODEL` | optional per-role lists of `provider:model`, tried in order when one runs out of quota or balance; the judge uses another model than the writer |
+| `GROQ_API_KEY`, `GROQ_TPM` | optional free-tier provider (fallback for the spec); `GROQ_TPM` caps request size to its per-minute token limit |
+| `GEMINI_API_KEY`, `GEMINI_VISION_MODEL` | media only: one-time descriptions (`cache/creatives.json`) and rule checks (`cache/rule_checks.json`); a comma-separated list moves to the next model when one's free-tier daily quota runs out |
+| `REASONING_OFF_ROLES` | roles that call the text model without reasoning (the run used `narrative,judge`) |
+| `LLM_TEXT_PROVIDER`, `<ROLE>_PROVIDER`, `MAX_WORKERS` | optional switches |
 
 Model ids are never hardcoded. `python code/main.py --check` lists the models your keys can use and makes
-one tiny JSON call per configured model. The dataset is read from `dataset/` at the repository root.
+one tiny JSON call with every text model the run would use and the first media model. The dataset is read from `dataset/` at the repository root.
 
 The submitted run used `DEEPSEEK_MODEL=deepseek-flash` and `JUDGE_MODEL=deepseek-v4-pro`.
 `GEMINI_VISION_MODEL` listed Gemini 3.6 Flash, 4 Hydrogen and the Flash-Lite models; each cache entry
@@ -48,6 +50,7 @@ Other commands:
 
 ```bash
 python code/creative_cache/build.py              # one-time vision pass (resume-safe; already cached)
+python code/creative_cache/rule_checks.py        # one-time targeted checks of the creative rules (cached)
 python code/main.py --cases sample               # 37 worked samples, compared with sample_output.csv
 python code/main.py --cases scored --no-llm      # deterministic safety net, no API keys needed
 python code/evaluation/main.py --run latest      # evaluation/evaluation.md + evaluation/usage_report.md
@@ -74,13 +77,15 @@ load + as_of visibility -> [LLM] request spec -> code checks the spec -> metrics
    exclusions, creative gates, test terms (per-arm media, fees, recipients, start date, review days),
    and which outputs the client asked for. Code verifies ids, keeps only terms in force at `as_of`,
    requires each amount to appear in its cited source, and replaces a quote that cites a superseded
-   limit with the in-force one.
+   limit with the in-force one. A dollar amount in the question that the spec never uses is shown back
+   to the model once, as a likely missed term.
 4. **Metrics (code).** For every ad with a visible delivery in an eligible scope: pooled spend, qualifying
    outcomes, the primary metric (cost per outcome, net value, or confirmed outcomes) and the secondary
    rate with an exact pass/fail against the limit (`<=` or `>=`).
 5. **Creative gates (LLM).** In-force limit texts such as "the still must show a light upper and
    contrasting Swoosh", "maximum 4-second slot" or "English body copy only" are judged against cached
-   image/video descriptions, the played window and the copy's script. A failed or unverifiable gate
+   image/video descriptions, a cached targeted check in which a vision model looked at the media and
+   answered that exact rule, the played window and the copy's script. A failed or unverifiable gate
    blocks that placement today (conservative).
 6. **Allocation (code).** Fundable options are ranked by the objective (lowest cost per outcome, highest
    net value per dollar, most outcomes per dollar) and filled in whole dollars up to the budget, scope
@@ -90,7 +95,8 @@ load + as_of visibility -> [LLM] request spec -> code checks the spec -> metrics
    room under the limit, rate if one more event lands, outcomes per $100, net per dollar, cap room,
    pending dates vs the decision deadline, clean A/B pools, segment CTA per 100 starts, peer
    comparability) the model writes the rationale and, only when asked, comparisons and creative ideas.
-   It can call the same retrieval tools and a `calc` tool for extra lookups.
+   It can call the same retrieval tools and a `calc` tool for extra lookups. Before output, every number
+   in its text must trace to the pack or a tool result; if not, it gets one repair round.
 8. **Validate.** Allocations only on fundable options and within every cap and the budget; metrics equal
    the computed rows; every cited id exists and was visible at `as_of`; analyzed comparisons use recorded
    arms; proposed tests have `comparison_id: null` and a decision rule; timestamps fall inside the video.
@@ -155,6 +161,7 @@ tools/                  registry (retrieval tools), metrics, allocate, evidence 
 agent/                  pipeline, runner, spec, gates, narrative, template, validate, output, schemas
 llm/                    client (JSON, retries, cache, usage log), vision, check, prompts/*.md
 creative_cache/build.py one-time vision pass -> cache/creatives.json
+creative_cache/rule_checks.py  one-time targeted rule checks -> cache/rule_checks.json
 evaluation/             evaluator, usage report, evaluation.md, usage_report.md
 tests/                  golden, twist and evaluator tests
 traces/                 one JSON trace per case (generated)

@@ -32,8 +32,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import config  # noqa: E402
 from data.loader import id_num, load_dataset  # noqa: E402
+from tools.numbers import collect_numbers, numbers_in, untraced, with_roundings  # noqa: E402
 
-NUM_RE = re.compile(r"(?<![\w.])\$?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?%?")
 
 
 # ------------------------------------------------------------------------------------------
@@ -87,41 +87,6 @@ def in_force_limit(ds, scope_id, ad_id, as_of):
     rows = [r for r in ds.limits_by_scope.get(scope_id, []) if r["ad_id"] == ad_id
             and _visible(r["effective_on"], as_of) and _visible(r["reported_on"], as_of)]
     return max(rows, key=lambda r: (r["effective_on"], r["reported_on"], id_num(r["limit_id"]))) if rows else None
-
-
-DATE_RE = re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}(?:, \d{4})?\b|\b\d{4}-\d{2}-\d{2}\b"
-                     r"|\b\d{1,2}:\d{2}(?:\.\d)?\b")
-
-
-def numbers_in(text: str) -> list[float]:
-    """Numbers in free text, ignoring dates (Apr 27, 2026-04-27) and timestamps (00:04.5)."""
-    out = []
-    text = DATE_RE.sub(" ", text or "")
-    for m in NUM_RE.finditer(text):
-        whole = m.group(1).replace(",", "")
-        frac = m.group(2)
-        try:
-            out.append(float(f"{whole}.{frac}") if frac else float(whole))
-        except ValueError:
-            pass
-    return out
-
-
-def collect_numbers(obj, acc: set) -> set:
-    if isinstance(obj, bool) or obj is None:
-        return acc
-    if isinstance(obj, (int, float)):
-        acc.add(round(float(obj), 2))
-    elif isinstance(obj, str):
-        for n in numbers_in(obj):
-            acc.add(round(n, 2))
-    elif isinstance(obj, dict):
-        for v in obj.values():
-            collect_numbers(v, acc)
-    elif isinstance(obj, list):
-        for v in obj:
-            collect_numbers(v, acc)
-    return acc
 
 
 def date_numbers(req) -> set:
@@ -273,17 +238,19 @@ def evaluate_case(ds, trace: dict) -> dict:
 
     # ---- Reasoning: comparisons, creative, tests, numbers ----------------------------------
     pack = (trace.get("narrative") or {}).get("pack") or {}
-    known = collect_numbers(pack, set()) | collect_numbers(trace.get("options"), set()) | collect_numbers(row.get("decision_metrics_json"), set())
+    tool_numbers = set((trace.get("narrative") or {}).get("tool_numbers") or [])  # looked up by the writer
+    known = tool_numbers | collect_numbers(pack, set()) | collect_numbers(trace.get("options"), set()) | collect_numbers(row.get("decision_metrics_json"), set())
     known |= collect_numbers(row.get("allocations_json"), set()) | {round(un, 2), round(budget, 2)}
     known |= collect_numbers(req["question"], set()) | date_numbers(req) | {0.0, 1.0, 2.0, 100.0}
     known |= collect_numbers(trace.get("constraints"), set())
+    accepted = with_roundings(known)  # the writer may round 54.05 to 54.1
     for c in row.get("comparisons_json", []):
         if c.get("status") == "analyzed":
             from data import visibility as V
             rows_ab = V.visible_ab_rows(ds, c.get("comparison_id"), as_of)
             if not rows_ab:
                 hard.append(f"R2 analyzed comparison {c.get('comparison_id')} not visible at the cutoff")
-            stray = [n for n in numbers_in(c.get("finding", "")) if round(n, 2) not in known]
+            stray = untraced(c.get("finding", ""), accepted)
             if stray:
                 soft.append(f"R2 finding numbers not traced to evidence: {stray[:4]}")
         elif c.get("status") == "proposed":
@@ -307,7 +274,7 @@ def evaluate_case(ds, trace: dict) -> dict:
             if ms_range(seg["segment_start_ms"], seg["segment_end_ms"]).split("\u2013")[0] not in ref:
                 soft.append(f"R3 reference {ref} does not match {sid} window")
     rationale = row.get("rationale", "")
-    stray = [n for n in numbers_in(rationale) if round(n, 2) not in known]
+    stray = untraced(rationale, accepted)
     if stray:
         soft.append(f"R5 rationale numbers not traced to evidence: {stray[:5]}")
     v = trace.get("validation") or {}

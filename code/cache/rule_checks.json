@@ -1,0 +1,29 @@
+{
+ "checks": {
+  "a9461ed426fc665b": {
+   "ad_id": "ad_13",
+   "checked_at": "2026-12-12T17:50:46Z",
+   "compliant": "true",
+   "evidence": "The video includes the 'Order ahead in the app' message and displays an animated UI showing pickup-time selection options ('ASAP in 3-6 mins', '11:10-11:15', '11:15-11:20').",
+   "method": "files_api",
+   "model": "gemini-3.8-flash",
+   "played_window": "",
+   "prompt_version": "v1",
+   "reference": "00:02-00:06",
+   "requirement": "Seattle mobile video clearance. Keep the app order-ahead message and show a working pickup-time choice in the video itself. The caption and destination must stay unchanged."
+  },
+  "e76ee7667f594451": {
+   "ad_id": "ad_13",
+   "checked_at": "2026-12-12T17:50:46Z",
+   "compliant": "false",
+   "evidence": "The placement requires a caption-only format with no attached image or video, but a video creative was provided.",
+   "method": "files_api",
+   "model": "gemini-3.8-flash",
+   "played_window": "",
+   "prompt_version": "v1",
+   "reference": "00:00-00:10",
+   "requirement": "Inventory confirmed a caption-only placement. Show the pickup-time promise in copy with Install Now and send no attached image or video."
+  }
+ },
+ "meta": {}
+}

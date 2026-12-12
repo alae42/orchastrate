@@ -6,6 +6,9 @@ media file (images: subjects, colors, on-image text, layout; videos: shot list w
 and on-screen text). `played_window` (when present) is the part of the video viewers actually
 saw in this placement (0 to the furthest reported segment end). Files whose name contains
 "preview" are production masters, not what was served, unless they are the only media.
+`visual_check` (when present) is the answer of a vision model that looked at this ad's actual
+media and was asked this exact rule. When it is a clear "true" or "false", follow it unless the
+descriptions contradict it with a specific detail; say which you relied on in `evidence`.
 
 Decide:
 - "true": the served creative satisfies every requirement in the rule. Also "true" when the text

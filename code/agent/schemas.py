@@ -52,10 +52,9 @@ class Booking(_Base):
     @field_validator("mode", mode="before")
     @classmethod
     def _mode(cls, v):
-        v = str(v or "standard").strip().lower().replace(" ", "_").replace("-", "_")
-        if v in ("block", "blocks", "indivisible", "whole_block", "complete_block"):
-            return "indivisible_block"
-        return v if v in ("standard", "indivisible_block", "reservation") else "standard"
+        # Normalise spelling only. Another value fails validation, so the repair round asks the
+        # model again instead of silently filling a block booking as a standard one.
+        return str(v or "standard").strip().lower().replace(" ", "_").replace("-", "_")
 
     @field_validator("quotes", mode="before")
     @classmethod
@@ -98,9 +97,9 @@ class TestOption(_Base):
     __test__ = False  # not a pytest test class
     name: str = "proposed test"
     scope_id: str | None = None
-    arms: int | None = 2
+    arms: int = 2
     per_arm_media_usd: float | None = None
-    one_time_fee_usd: float | None = 0.0
+    one_time_fee_usd: float = 0.0
     total_cost_usd: float | None = None
     needed_per_arm: int | None = None
     available_per_arm: int | None = None

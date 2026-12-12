@@ -81,10 +81,6 @@ def vision_provider() -> str:
     return (env("LLM_VISION_PROVIDER", "gemini") or "gemini").lower()
 
 
-def judge_provider() -> str:
-    return (env("JUDGE_PROVIDER", text_provider()) or text_provider()).lower()
-
-
 def model_list(value: str | None) -> list[str]:
     return [m.strip() for m in (value or "").split(",") if m.strip()]
 
@@ -112,14 +108,23 @@ def reasoning_off_roles() -> set[str]:
     return set(model_list((env("REASONING_OFF_ROLES") or "").lower()))
 
 
-def judge_model_override() -> str | None:
-    """JUDGE_MODEL lets the evaluator judge use another model than the agent (independent check)."""
-    return env("JUDGE_MODEL")
+# How each provider switches reasoning off for the roles in REASONING_OFF_ROLES; a provider not
+# listed here keeps its default.
+REASONING_OFF_BODY = {"deepseek": {"thinking": {"type": "disabled"}}}
 
 
-def role_model_override(role: str) -> str | None:
-    """<ROLE>_MODEL in .env (SPEC_MODEL, NARRATIVE_MODEL, GATE_MODEL, JUDGE_MODEL)."""
-    return env(f"{role.upper()}_MODEL")
+def role_models(role: str) -> list[tuple[str, str | None]]:
+    """(provider, model) entries for a role, tried in order when one is used up (daily quota or
+    balance). <ROLE>_MODEL (SPEC_MODEL, GATE_MODEL, NARRATIVE_MODEL, JUDGE_MODEL) lists entries as
+    "provider:model" or as a bare model id of the role's provider; without it the role uses its
+    provider's model."""
+    provider = role_provider(role)
+    entries = []
+    for item in model_list(env(f"{role.upper()}_MODEL")):
+        prefix, sep, rest = item.partition(":")
+        entries.append((prefix.lower(), rest) if sep and prefix.lower() in PROVIDER_KEY_VAR else (provider, item))
+    kind = "vision" if role.startswith("describe") else "text"
+    return entries or [(provider, model_for_provider(provider, kind))]
 
 
 def tokens_per_minute(provider: str) -> int | None:
@@ -136,12 +141,10 @@ def base_url_for_provider(provider: str) -> str | None:
 
 
 def role_provider(role: str) -> str:
-    """<ROLE>_PROVIDER in .env (e.g. SPEC_PROVIDER=groq) sends one role to another provider."""
+    """<ROLE>_PROVIDER in .env (SPEC_PROVIDER, JUDGE_PROVIDER, ...) sends one role to another provider."""
     override = env(f"{role.upper()}_PROVIDER")
     if override:
         return override.lower()
-    if role == "judge":
-        return judge_provider()
     if role in ("vision", "describe_image", "describe_video"):
         return vision_provider()
     return text_provider()
@@ -160,19 +163,16 @@ PRICES_FILE = CODE_DIR / "llm" / "prices.json"
 _ZERO_PRICES = {"input": 0.0, "cached_input": 0.0, "output": 0.0}
 
 
-def _price_table() -> dict:
-    global _PRICE_TABLE
-    if _PRICE_TABLE is None:
-        import json
-        try:
-            _PRICE_TABLE = json.loads(PRICES_FILE.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            _PRICE_TABLE = {}
-    return _PRICE_TABLE
+def _load_price_table() -> dict:
+    import json
+    try:
+        return json.loads(PRICES_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
-_PRICE_TABLE: dict | None = None
-PRICES_CHECKED_ON = _price_table().get("checked_on", "not checked")
+PRICE_TABLE = _load_price_table()
+PRICES_CHECKED_ON = PRICE_TABLE.get("checked_on", "not checked")
 
 
 def _is_peak(rules: dict, ts: str) -> bool:
@@ -191,9 +191,8 @@ def _is_peak(rules: dict, ts: str) -> bool:
 def prices_for(provider: str, model: str | None = None, ts: str | None = None) -> dict:
     """Prices for one call: the model's row, else the provider default, then .env overrides,
     then the off-peak discount when the provider has one and `ts` is outside its peak windows."""
-    table = _price_table()
-    rules = (table.get("providers") or {}).get(provider, {})
-    base = dict((table.get("models") or {}).get(model or "") or rules.get("default") or _ZERO_PRICES)
+    rules = (PRICE_TABLE.get("providers") or {}).get(provider, {})
+    base = dict((PRICE_TABLE.get("models") or {}).get(model or "") or rules.get("default") or _ZERO_PRICES)
     prefix = provider.upper()
     for key, var in (("input", "INPUT"), ("cached_input", "CACHED_INPUT"), ("output", "OUTPUT")):
         raw = env(f"{prefix}_PRICE_{var}_PER_M")
@@ -208,5 +207,14 @@ def prices_for(provider: str, model: str | None = None, ts: str | None = None) -
     return base
 
 
-def prices_for_provider(provider: str) -> dict:
-    return prices_for(provider)
+def estimate_cost(provider: str, model: str | None, ts: str | None, in_tok: int, cached_tok: int, out_tok: int) -> float:
+    """USD for one call at the rate in force at its timestamp; cached input at the cached rate."""
+    p = prices_for(provider, model, ts)
+    fresh_in = max(0, in_tok - cached_tok)
+    return round((fresh_in * p["input"] + cached_tok * p.get("cached_input", p["input"]) + out_tok * p["output"]) / 1e6, 8)
+
+
+def offpeak_rules() -> dict:
+    """{provider: (factor, [[start, end], ...])} for providers that discount outside peak windows."""
+    return {prov: (r["offpeak_factor"], r.get("peak_utc", []))
+            for prov, r in (PRICE_TABLE.get("providers") or {}).items() if r.get("offpeak_factor")}
