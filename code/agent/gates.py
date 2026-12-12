@@ -10,6 +10,7 @@ import re
 
 import config
 from data import visibility as V
+from data.loader import id_num
 from tools import evidence as E
 
 RULE_CHECKS_FILE = config.CACHE_DIR / "rule_checks.json"
@@ -138,7 +139,32 @@ def gate_candidates(ds, req: dict, options, spec=None) -> list[dict]:
                 out.append({"scope_id": o.scope_id, "ad_id": ad, "requirement": g.requirement, "source": src,
                             "played_window_only": bool(g.played_window_only), "check_served_media": True,
                             "preview_master": False})
+    # A question rule the spec attached to several ads (or to none, meaning all) is a rule for the
+    # placement under review: every ad that could be funded must meet it, including one the spec
+    # left out by naming a wrong ad id or only one scope. Rules aimed at one ad stay with that ad.
+    placement_rules = [g for g in (getattr(spec, "creative_gates", None) or [])
+                       if not (g.source or "question").startswith("ad-limit_") and len(g.ad_ids or []) != 1]
+    if placement_rules:
+        g = placement_rules[0]
+        for o in options:
+            key = (o.scope_id, o.ad_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append({"scope_id": o.scope_id, "ad_id": o.ad_id, "requirement": g.requirement, "source": "question",
+                        "played_window_only": bool(g.played_window_only), "check_served_media": True,
+                        "preview_master": False})
     return out
+
+
+# Added to question-rule payloads only, so the cached limit-rule gate calls keep their exact prompt.
+QUESTION_RULE_NOTE = (
+    "This rule comes from the client's question and applies to every ad that could be funded in this "
+    "review. If it names which creative version must ship (for example 'the shipped creative must use "
+    "the <named> explainer / video / creative / wording'), it selects one version: answer true when this "
+    "ad's own copy, media description and media file name are that named version, and false when this ad "
+    "is a different version (see other_ads_in_review), even if the named version's artwork does not "
+    "literally illustrate every word of the label.")
 
 
 def played_window(ds, req: dict, scope_id: str, ad_id: str) -> dict | None:
@@ -185,11 +211,18 @@ def judge_gates(rc, req: dict, candidates: list[dict], tc) -> list[dict]:
     from agent.schemas import GateOut
     from llm.prompts import load_prompt
     results = []
+    in_review = sorted({c["ad_id"] for c in candidates}, key=id_num)
     for cand in candidates:
         facts = creative_facts(rc.ds, req, cand["ad_id"], rc.creative_cache, cand["scope_id"])
         tc.calls.append({"name": "inspect_creative", "args": {"ad_id": cand["ad_id"]},
                          "result_ids": [cand["ad_id"]], "ms": 0})
         payload = {"as_of": req["as_of"], "rule": cand, "creative": facts}
+        if not str(cand.get("source") or "").startswith("ad-limit_"):
+            payload["question_rule_note"] = QUESTION_RULE_NOTE
+            payload["other_ads_in_review"] = [
+                {"ad_id": a, "ad_copy": (rc.ds.ads.get(a) or {}).get("ad_copy"), "cta": (rc.ds.ads.get(a) or {}).get("cta"),
+                 "media_files": list((rc.ds.ads.get(a) or {}).get("media_paths") or [])}
+                for a in in_review if a != cand["ad_id"]]
         seen = visual_check(rc.ds, req, cand)
         if seen:
             payload["visual_check"] = seen
