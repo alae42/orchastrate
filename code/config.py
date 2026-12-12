@@ -68,8 +68,9 @@ def has_key(name: str) -> bool:
 PROVIDER_DEFAULT_BASE_URL = {
     "deepseek": "https://api.deepseek.com",
     "gemini": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "groq": "https://api.groq.com/openai/v1",
 }
-PROVIDER_KEY_VAR = {"deepseek": "DEEPSEEK_API_KEY", "gemini": "GEMINI_API_KEY"}
+PROVIDER_KEY_VAR = {"deepseek": "DEEPSEEK_API_KEY", "gemini": "GEMINI_API_KEY", "groq": "GROQ_API_KEY"}
 
 
 def text_provider() -> str:
@@ -116,11 +117,29 @@ def judge_model_override() -> str | None:
     return env("JUDGE_MODEL")
 
 
+def role_model_override(role: str) -> str | None:
+    """<ROLE>_MODEL in .env (SPEC_MODEL, NARRATIVE_MODEL, GATE_MODEL, JUDGE_MODEL)."""
+    return env(f"{role.upper()}_MODEL")
+
+
+def tokens_per_minute(provider: str) -> int | None:
+    """<PROVIDER>_TPM: the provider's tokens-per-minute limit. Groq's free tier counts prompt plus
+    max_tokens against it and rejects larger requests, so the client caps max_tokens to fit."""
+    try:
+        return int(env(f"{provider.upper()}_TPM") or 0) or None
+    except ValueError:
+        return None
+
+
 def base_url_for_provider(provider: str) -> str | None:
     return env(f"{provider.upper()}_BASE_URL", PROVIDER_DEFAULT_BASE_URL.get(provider))
 
 
 def role_provider(role: str) -> str:
+    """<ROLE>_PROVIDER in .env (e.g. SPEC_PROVIDER=groq) sends one role to another provider."""
+    override = env(f"{role.upper()}_PROVIDER")
+    if override:
+        return override.lower()
     if role == "judge":
         return judge_provider()
     if role in ("vision", "describe_image", "describe_video"):

@@ -21,15 +21,15 @@ _JSON_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.MULTILINE)
 
 def missing_keys(roles: tuple[str, ...] = ("text",)) -> list[str]:
     missing = []
-    providers = {config.text_provider()}
-    if "judge" in roles:
-        providers.add(config.judge_provider())
-    for p in providers:
+    role_names = ["spec", "gate", "narrative"] + (["judge"] if "judge" in roles else [])
+    for role in role_names:
+        p = config.role_provider(role)
         var = config.PROVIDER_KEY_VAR.get(p, f"{p.upper()}_API_KEY")
-        if not config.has_key(var):
+        if not config.has_key(var) and var not in missing:
             missing.append(var)
-        if config.model_for_provider(p) is None:
-            missing.append(f"{p.upper()}_MODEL")
+        if config.role_model_override(role) is None and config.model_for_provider(p) is None:
+            if f"{p.upper()}_MODEL" not in missing:
+                missing.append(f"{p.upper()}_MODEL")
     return missing
 
 
@@ -77,7 +77,7 @@ class LLMClient:
 
     def model_for_role(self, role: str) -> tuple[str, str]:
         provider = config.role_provider(role)
-        model = ((config.judge_model_override() if role == "judge" else None)
+        model = (config.role_model_override(role)
                  or config.model_for_provider(provider, "vision" if role.startswith("describe") else "text"))
         if not model:
             raise LLMError(f"No model configured for provider {provider}: set {provider.upper()}_MODEL in .env")
@@ -110,12 +110,29 @@ class LLMClient:
         client = self._client(provider)
         delay = 2.0
         last_exc = None
-        for attempt in range(6):
+        attempt = 0
+        while attempt < 40:
+            attempt += 1
             try:
                 resp = client.chat.completions.create(model=model, **payload)
                 return resp.model_dump()
-            except (RateLimitError, APIConnectionError, APITimeoutError, InternalServerError) as exc:
+            except RateLimitError as exc:
                 last_exc = exc
+                text = str(exc).lower().replace(" ", "")
+                if "perday" in text or "(tpd)" in text or "(rpd)" in text:
+                    raise LLMError(f"{provider} daily quota used up") from None
+                # per-minute limit: wait as the provider asks, and keep trying (free tiers are slow)
+                wait = None
+                try:
+                    wait = float(exc.response.headers.get("retry-after"))
+                except (AttributeError, TypeError, ValueError):
+                    pass
+                time.sleep(min(max(wait or delay, 1.0), 90.0))
+                delay = min(delay * 2, 60)
+            except (APIConnectionError, APITimeoutError, InternalServerError) as exc:
+                last_exc = exc
+                if attempt >= 6:
+                    break
                 time.sleep(delay)
                 delay = min(delay * 2, 60)
         raise LLMError(f"{provider} call failed after retries: {type(last_exc).__name__}")
@@ -129,6 +146,10 @@ class LLMClient:
             payload["response_format"] = {"type": "json_object"}
         if tools:
             payload["tools"] = tools
+        tpm = config.tokens_per_minute(provider)
+        if tpm:  # keep prompt + max_tokens under the per-minute limit, or the request is refused
+            prompt_est = len(json.dumps(messages, ensure_ascii=False)) // 3 + 200
+            payload["max_tokens"] = max(1000, min(max_tokens, tpm - prompt_est))
         if provider == "deepseek" and role in config.reasoning_off_roles():
             # DeepSeek's switch for its reasoning models: answer directly, no reasoning tokens.
             payload["extra_body"] = {"thinking": {"type": "disabled"}}
