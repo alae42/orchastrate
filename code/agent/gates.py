@@ -142,18 +142,21 @@ def gate_candidates(ds, req: dict, options, spec=None) -> list[dict]:
 
 
 def played_window(ds, req: dict, scope_id: str, ad_id: str) -> dict | None:
-    """0 to the furthest visible segment end of this ad's deliveries in the scope."""
-    ends = []
-    seg_ids = []
+    """The part of the video that played in this placement: from the earliest visible segment start
+    to the latest segment end of this ad's deliveries in the scope. Some deliveries served a clip
+    from the middle of the video (e.g. 00:31.7-00:35.8), so the window does not always start at 0."""
+    starts, ends, seg_ids = [], [], []
     for d in ds.deliveries_by_scope.get(scope_id, []):
         if d["ad_id"] != ad_id or not V.visible(d["delivery_date"], req["as_of"]):
             continue
         for s in V.visible_segments(ds, d["delivery_id"], req["as_of"]):
+            starts.append(s["segment_start_ms"])
             ends.append(s["segment_end_ms"])
             seg_ids.append(s["segment_report_id"])
     if not ends:
         return None
-    return {"window": E.ms_range(0, max(ends)), "end_s": max(ends) / 1000.0, "segment_ids": seg_ids}
+    return {"window": E.ms_range(min(starts), max(ends)), "start_s": min(starts) / 1000.0,
+            "end_s": max(ends) / 1000.0, "segment_ids": seg_ids}
 
 
 def creative_facts(ds, req: dict, ad_id: str, creative_cache: dict, scope_id: str | None = None) -> dict:

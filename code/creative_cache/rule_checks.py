@@ -70,7 +70,8 @@ def collect(ds) -> dict:
             w = played_window(ds, req, g["scope_id"], g["ad_id"]) if g.get("played_window_only") else None
             wt = window_text(w)
             per_ad.setdefault(g["ad_id"], {})[rule_check_key(g["ad_id"], g["requirement"], wt)] = {
-                "requirement": g["requirement"], "played_window": wt, "crop": crop_spec(g["requirement"])}
+                "requirement": g["requirement"], "played_window": wt, "crop": crop_spec(g["requirement"]),
+                "window_s": [w["start_s"], w["end_s"]] if wt else None}
     return per_ad
 
 
@@ -98,26 +99,31 @@ def main(argv=None) -> int:
     done = 0
     for ad_id in sorted(per_ad, key=lambda a: int(a.split("_")[1])):
         todo_all = {k: v for k, v in per_ad[ad_id].items()
-                    if k not in checks or checks[k].get("crop", "") != v["crop"]}
+                    if k not in checks or checks[k].get("crop", "") != v["crop"]
+                    or (v["played_window"] and checks[k].get("method") != "window_frames")}
         paths = [ds.root / p for p in ds.ads[ad_id].get("media_paths") or []]
         paths = [p for p in paths if p.exists()]
         if not todo_all or not paths:
             continue
-        for crop in sorted({v["crop"] for v in todo_all.values()}):
+        for crop, window in sorted({(v["crop"], v["played_window"]) for v in todo_all.values()}):
             if args.limit is not None and done >= args.limit:
                 break
-            todo = {k: v for k, v in todo_all.items() if v["crop"] == crop}
+            todo = {k: v for k, v in todo_all.items() if v["crop"] == crop and v["played_window"] == window}
             images = {p: crop_image(p, crop) for p in paths if crop and p.suffix.lower() != ".mp4"}
+            win_s = next(iter(todo.values()))["window_s"]
+            windows = {p: tuple(win_s) for p in paths if win_s and p.suffix.lower() == ".mp4"}
             rules = [{"rule_id": k, "text": v["requirement"], **({"played_window": v["played_window"]} if v["played_window"] else {})}
                      for k, v in todo.items()]
             prompt = (load_prompt("check_rule")
                       + (f"\n\nThe images were cropped in code to the {crop} the rule says is shown; judge only what "
                          "is visible." if images else "")
+                      + (f"\n\nFor the video you see only frames from the window that played ({window}), every 0.5 s, "
+                         "labelled with their time: nothing outside them was shown in this placement." if windows else "")
                       + "\n\nMEDIA FILES (in order): " + ", ".join(p.name for p in paths)
                       + "\n\nRULES:\n" + json.dumps(rules, ensure_ascii=False))
             t0 = time.time()
             try:
-                out, usage, method = vc.ask_media(paths, prompt, image_bytes=images)
+                out, usage, method = vc.ask_media(paths, prompt, image_bytes=images, video_windows=windows or None)
             except QuotaExhausted:
                 print("stopped: the daily request quota is used up for every listed model; rerun later to resume")
                 save_checks(data)
@@ -135,7 +141,7 @@ def main(argv=None) -> int:
                 verdict = str(r.get("compliant", "unknown")).lower()
                 checks[k] = {"ad_id": ad_id, **v, "compliant": verdict if verdict in ("true", "false", "unknown") else "unknown",
                              "evidence": str(r.get("evidence", ""))[:600], "reference": str(r.get("reference", ""))[:120],
-                             "model": vc.model, "method": method + (" (cropped)" if images else ""), "checked_at": ts,
+                             "model": vc.model, "method": method, "cropped": bool(images), "checked_at": ts,
                              "prompt_version": config.PROMPT_VERSION}
             save_checks(data)
             with open(USAGE_LOG, "a", encoding="utf-8") as fh:
@@ -143,6 +149,9 @@ def main(argv=None) -> int:
                                      "method": method, "latency_ms": round((time.time() - t0) * 1000), **usage}) + "\n")
             done += 1
             print(f"[{done}] {ad_id}: {len(todo)} rule(s){f' on the {crop} crop' if crop else ''} ({method}, {vc.model})", flush=True)
+    live = {k for a in per_ad for k in per_ad[a]}
+    for k in [k for k in checks if k not in live]:  # entries for windows or rules no longer current
+        del checks[k]
     data["meta"] = {"checks": len(checks), "ads": len(per_ad),
                     "updated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
     save_checks(data)

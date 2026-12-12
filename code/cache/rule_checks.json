@@ -1,17 +1,5 @@
 {
  "checks": {
-  "027be42ea1e685ae": {
-   "ad_id": "ad_221",
-   "checked_at": "2026-12-12T18:07:50Z",
-   "compliant": "false",
-   "evidence": "The video shows the family table version with children eating, rather than the solo kitchen-counter sequence required for this placement.",
-   "method": "files_api",
-   "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:10.5",
-   "prompt_version": "v1",
-   "reference": "00:05-00:10",
-   "requirement": "The pantry-restock placement requires the solo kitchen-counter sequence. The family table version is booked separately and cannot substitute."
-  },
   "080d502969f53c4a": {
    "ad_id": "ad_21",
    "checked_at": "2026-12-12T17:52:29Z",
@@ -24,17 +12,23 @@
    "reference": "00:00-00:06",
    "requirement": "London talent clearance for the new overlay begins 2026-12-10. The existing booth cut remains approved for rollout. Media is $23 per arm with no setup charge. The slot takes 19 unique eligible people per arm, with 24 available per arm and room to assign 21 per arm each day."
   },
-  "1054e2b386cfb2df": {
-   "ad_id": "ad_204",
-   "checked_at": "2026-12-12T18:01:15Z",
+  "10177931e9cc21b8": {
+   "ad_id": "ad_205",
+   "checked_at": "2026-12-12T19:45:00Z",
    "compliant": "true",
-   "evidence": "The video shows a readable example checkout and payment-method list around 00:13-00:14.",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The frames clearly display a readable example checkout with a visible list of payment methods (Card, AU BECS Direct Debit, WeChat, Alipay).",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:24.5",
+   "played_window": "00:21–00:25.8",
    "prompt_version": "v1",
-   "reference": "00:13-00:15",
-   "requirement": "The test-flow explainer slot needs a readable example checkout and a visible payment-method list. The destination and the reported qualifying event remain test-mode only."
+   "reference": "00:21-00:25.8",
+   "requirement": "The test-flow explainer slot needs a readable example checkout and a visible payment-method list. The destination and the reported qualifying event remain test-mode only.",
+   "window_s": [
+    21.0,
+    25.8
+   ]
   },
   "136e9b91dbccf82d": {
    "ad_id": "ad_215",
@@ -72,18 +66,6 @@
    "reference": "00:00-00:04",
    "requirement": "Use the silent graphic cut. During the first second, show the gift promise and the Cadbury Secret Santa search line. A live performer opening is outside this booking."
   },
-  "1677e1fa5ee60caa": {
-   "ad_id": "ad_196",
-   "checked_at": "2026-12-12T17:58:57Z",
-   "compliant": "false",
-   "evidence": "The price and four-line qualifier appear only at 00:06-00:11, which is outside the specified played window (00:00-00:05.4).",
-   "method": "files_api",
-   "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:05.4",
-   "prompt_version": "v1",
-   "reference": "00:00-00:05.4",
-   "requirement": "The current price-led slot is cleared only if the starting monthly price and four-line qualifier are both legible on screen."
-  },
   "1966c65ce1bce3b4": {
    "ad_id": "ad_76",
    "checked_at": "2026-12-12T17:54:59Z",
@@ -98,15 +80,21 @@
   },
   "1babb9b716fee2a9": {
    "ad_id": "ad_209",
-   "checked_at": "2026-12-12T18:02:54Z",
+   "checked_at": "2026-12-12T19:45:52Z",
    "compliant": "true",
-   "evidence": "A train rider is shown visibly holding the Hershey's Salted Caramel Creme bar in the opening seconds of the video.",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "A train rider holds the Hershey's bar in her hand throughout the entire video segment from 00:00 to 00:03.1.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
    "played_window": "00:00–00:03.1",
    "prompt_version": "v1",
-   "reference": "00:00-00:01",
-   "requirement": "The commuter-story placement must introduce the bar with the train rider visibly holding it. An isolated pack shot cannot fill this reservation."
+   "reference": "00:00-00:03.1",
+   "requirement": "The commuter-story placement must introduce the bar with the train rider visibly holding it. An isolated pack shot cannot fill this reservation.",
+   "window_s": [
+    0.0,
+    3.1
+   ]
   },
   "1e64444db015f6e0": {
    "ad_id": "ad_219",
@@ -122,27 +110,39 @@
   },
   "1f30170cd83963e2": {
    "ad_id": "ad_192",
-   "checked_at": "2026-12-12T17:58:05Z",
+   "checked_at": "2026-12-12T19:42:12Z",
    "compliant": "false",
-   "evidence": "The working pickup-time selector appears around 00:04, which is outside the specified played window (00:00–00:03.9).",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played portion of the video does not show a working pickup-time selector as required by the publisher clearance.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
    "played_window": "00:00–00:03.9",
    "prompt_version": "v1",
    "reference": "00:00-00:03.9",
-   "requirement": "Publisher clearance now requires a visible working pickup-time selector. The full-length presentation is approved for this slot."
+   "requirement": "Publisher clearance now requires a visible working pickup-time selector. The full-length presentation is approved for this slot.",
+   "window_s": [
+    0.0,
+    3.9
+   ]
   },
-  "1fa8381f4b78b925": {
-   "ad_id": "ad_194",
-   "checked_at": "2026-12-12T17:58:31Z",
-   "compliant": "true",
-   "evidence": "The \"Samsung presents\" title sequence is clearly visible right at the beginning of the played window.",
-   "method": "files_api",
+  "205fc4f08b43f8a5": {
+   "ad_id": "ad_205",
+   "checked_at": "2026-12-12T19:45:00Z",
+   "compliant": "false",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played window shows checkout capture frames instead of the required purple Payment Links title card.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:12",
+   "played_window": "00:21–00:25.8",
    "prompt_version": "v1",
-   "reference": "00:00-00:01",
-   "requirement": "This renewal is for the cast-led opening in the teaser slot. The “Samsung presents” introduction must be visible in the served window."
+   "reference": "00:21-00:25.8",
+   "requirement": "The reminder placement requires the purple Payment Links title card to be readable. A checkout capture cannot fill this slot. The destination remains the assigned test-mode exercise.",
+   "window_s": [
+    21.0,
+    25.8
+   ]
   },
   "2246b1259f70246f": {
    "ad_id": "ad_212",
@@ -155,18 +155,6 @@
    "prompt_version": "v1",
    "reference": "wall-anchoring-general-959169843241535-preview-1881889356124209.jpg",
    "requirement": "Demonstration inventory is available if the actual image shows the tilted dresser and open drawers. The headline-only comparison asset is outside this slot."
-  },
-  "2303db601fc8621f": {
-   "ad_id": "ad_198",
-   "checked_at": "2026-12-12T17:59:23Z",
-   "compliant": "true",
-   "evidence": "The original group chat showing shift-related messages is visible at the beginning of the video.",
-   "method": "files_api",
-   "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:11.5",
-   "prompt_version": "v1",
-   "reference": "00:00-00:02",
-   "requirement": "The awareness slot requires the original group-chat problem to be visible before introducing any build workflow."
   },
   "230f468371d1038c": {
    "ad_id": "ad_72",
@@ -192,17 +180,41 @@
    "reference": "00:00-00:07",
    "requirement": "Talent window for the live postal booth is cleared. Keep both the physical Postal Service sign and the presenter’s purple gift message board visible in the cut. The animated-only card is not in this booking."
   },
+  "26e94fd7a1145b82": {
+   "ad_id": "ad_201",
+   "checked_at": "2026-12-12T19:44:08Z",
+   "compliant": "false",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The frames within the played window (00:31.7 to 00:35.8) show side-on profiles and self-facing running angles, missing the required forward-facing outdoor running footage with the training caption.",
+   "method": "window_frames",
+   "model": "gemini-3.5-flash-lite",
+   "played_window": "00:31.7–00:35.8",
+   "prompt_version": "v1",
+   "reference": "00:31.7-00:35.8",
+   "requirement": "The training-story slot needs the forward-facing outdoor running footage with the training caption. A fit-only side profile does not satisfy this placement.",
+   "window_s": [
+    31.7,
+    35.8
+   ]
+  },
   "2a49cdd8f0f554ef": {
    "ad_id": "ad_208",
-   "checked_at": "2026-12-12T18:02:40Z",
+   "checked_at": "2026-12-12T19:45:39Z",
    "compliant": "true",
-   "evidence": "The train rider is visibly holding and showing the Hershey's bar in the subway car right at the beginning of the video.",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The train rider (woman with blonde hair and glasses) is visibly holding the Hershey's bar in her hand starting around 00:00.5 and 00:01.0.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
    "played_window": "00:00–00:03.1",
    "prompt_version": "v1",
-   "reference": "00:00-00:02",
-   "requirement": "The commuter-story placement must introduce the bar with the train rider visibly holding it. An isolated pack shot cannot fill this reservation."
+   "reference": "00:00.5",
+   "requirement": "The commuter-story placement must introduce the bar with the train rider visibly holding it. An isolated pack shot cannot fill this reservation.",
+   "window_s": [
+    0.0,
+    3.1
+   ]
   },
   "2b1d160c07d67456": {
    "ad_id": "ad_212",
@@ -240,17 +252,41 @@
    "reference": "General PDF version terms",
    "requirement": "Both slots attach to this general PDF version and share the same US population rules. Standard costs $28 total, needs 24 assigned users per arm, has 30 available per arm in total, and delivers 12 per arm per day. Accelerated costs $22 total, needs 16 per arm, can deliver 16 per arm per day, and has 17 approved unique users per arm in total for the entire slot. The slots are mutually exclusive and the minimums apply to both arms."
   },
-  "2e280cd428dcbbbd": {
-   "ad_id": "ad_197",
-   "checked_at": "2026-12-12T17:59:11Z",
+  "2c7cb410e309df09": {
+   "ad_id": "ad_198",
+   "checked_at": "2026-12-12T19:43:29Z",
    "compliant": "true",
-   "evidence": "The starting monthly price of '$25' and the four-line qualifier 'for 4 lines' are both clearly legible on screen.",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "Throughout the entire played window (00:06.3 to 00:11.5), viewers see the populated weekly shift schedule with crew members, shifts, and time-off request approvals.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:11.6",
+   "played_window": "00:06.3–00:11.5",
    "prompt_version": "v1",
-   "reference": "00:07-00:11",
-   "requirement": "The current price-led slot is cleared only if the starting monthly price and four-line qualifier are both legible on screen."
+   "reference": "00:06.3-00:11.5",
+   "requirement": "For the workflow-results slot, viewers must see the populated weekly shift schedule. A window that shows only the prompt is insufficient.",
+   "window_s": [
+    6.3,
+    11.5
+   ]
+  },
+  "31a4fd1dfa83dd41": {
+   "ad_id": "ad_203",
+   "checked_at": "2026-12-12T19:44:34Z",
+   "compliant": "false",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played window shows generated release notes and their drafting process, but does not display the actual automation setup dialog or its trigger fields.",
+   "method": "window_frames",
+   "model": "gemini-3.5-flash-lite",
+   "played_window": "00:08.7–00:11.6",
+   "prompt_version": "v1",
+   "reference": "00:08.7-00:11.6",
+   "requirement": "The onboarding slot needs the actual automation setup dialog and its trigger fields. Showing generated notes alone cannot fill it.",
+   "window_s": [
+    8.7,
+    11.6
+   ]
   },
   "391c88ff433b0592": {
    "ad_id": "ad_213",
@@ -276,77 +312,113 @@
    "reference": "Top-left text in the image",
    "requirement": "The consideration page uses Learn More and needs the caption to ask how the exact electric trim fits a route. The picture may carry the generic Kangoo Van title. Direct dealer-calendar bookings are a separate placement."
   },
-  "3b46aef9c02591d4": {
-   "ad_id": "ad_203",
-   "checked_at": "2026-12-12T18:01:01Z",
-   "compliant": "true",
-   "evidence": "The video displays the generated release notes with the Highlights section clearly visible around 00:09-00:11.",
-   "method": "files_api",
-   "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:11.6",
-   "prompt_version": "v1",
-   "reference": "00:09-00:11",
-   "requirement": "The output-verification slot requires the generated draft with its Highlights section visible. A setup modal does not count as a result."
-  },
   "3c9ceaea70c760ff": {
    "ad_id": "ad_192",
-   "checked_at": "2026-12-12T17:58:05Z",
-   "compliant": "false",
-   "evidence": "The played portion lasts approximately 3.9 seconds, but the order-ahead message is not visible within that window; it appears at 00:02 which is near the end, and the full order-ahead section is shown primarily afterwards.",
-   "method": "files_api",
+   "checked_at": "2026-12-12T19:42:12Z",
+   "compliant": "true",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played portion is 3.9 seconds (within the 4-second limit) and displays the order-ahead message (\"Order ahead in the app\") starting at 00:02.5.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
    "played_window": "00:00–00:03.9",
    "prompt_version": "v1",
    "reference": "00:00-00:03.9",
-   "requirement": "The publisher has sold a maximum 4-second video slot. The played portion must fit the slot and show the order-ahead message."
+   "requirement": "The publisher has sold a maximum 4-second video slot. The played portion must fit the slot and show the order-ahead message.",
+   "window_s": [
+    0.0,
+    3.9
+   ]
   },
   "407c250ae0b7386e": {
    "ad_id": "ad_206",
-   "checked_at": "2026-12-12T18:01:59Z",
+   "checked_at": "2026-12-12T19:45:14Z",
    "compliant": "true",
-   "evidence": "The played window 00:00-00:02.9 shows the green-sweater discussion shot with the laptop completely out of frame.",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played window shows the man wearing a green sweater discussing a topic while seated at a table without a laptop in frame.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
    "played_window": "00:00–00:02.9",
    "prompt_version": "v1",
-   "reference": "00:00-00:02",
-   "requirement": "The dialogue teaser slot requires the green-sweater discussion shot with the laptop out of frame. The account cleared the interview excerpt for this slot."
+   "reference": "00:00-00:02.9",
+   "requirement": "The dialogue teaser slot requires the green-sweater discussion shot with the laptop out of frame. The account cleared the interview excerpt for this slot.",
+   "window_s": [
+    0.0,
+    2.9
+   ]
   },
-  "423e0a179a99c9f5": {
-   "ad_id": "ad_220",
-   "checked_at": "2026-12-12T18:07:37Z",
-   "compliant": "false",
-   "evidence": "The video shows a kitchen island/table scene where the husband and wife are standing or leaning, but no shared meal table sequence is shown within the playback window.",
-   "method": "files_api",
+  "40c86fffacb4bb5a": {
+   "ad_id": "ad_202",
+   "checked_at": "2026-12-12T19:44:22Z",
+   "compliant": "true",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played window shows the actual automation setup dialog with trigger fields like Name, Trigger, Time of day, and Day of week.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:10.5",
+   "played_window": "00:02.7–00:06.2",
    "prompt_version": "v1",
-   "reference": "00:00-00:10",
-   "requirement": "The meal-planning placement is cleared only for a playback window with the shared meal table visibly on screen."
+   "reference": "00:02.7-00:06.2",
+   "requirement": "The onboarding slot needs the actual automation setup dialog and its trigger fields. Showing generated notes alone cannot fill it.",
+   "window_s": [
+    2.7,
+    6.2
+   ]
   },
   "42fbfb1eb54583cb": {
    "ad_id": "ad_195",
-   "checked_at": "2026-12-12T17:58:44Z",
+   "checked_at": "2026-12-12T19:42:50Z",
    "compliant": "false",
-   "evidence": "The screen explicitly labeled Quick Share appears later in the video at 00:09, which is outside the specified played window (00:00-00:05.2).",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The served window shows people sitting on a couch with phones, but none of the screens show a Fold8 screen explicitly labeled Quick Share.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
    "played_window": "00:00–00:05.2",
    "prompt_version": "v1",
    "reference": "00:00-00:05.2",
-   "requirement": "Product support cleared the how-it-works placement only if viewers can see a Fold8 screen explicitly labeled Quick Share."
+   "requirement": "Product support cleared the how-it-works placement only if viewers can see a Fold8 screen explicitly labeled Quick Share.",
+   "window_s": [
+    0.0,
+    5.2
+   ]
   },
   "437863b96ac78cf1": {
    "ad_id": "ad_209",
-   "checked_at": "2026-12-12T18:02:54Z",
+   "checked_at": "2026-12-12T19:45:52Z",
    "compliant": "true",
-   "evidence": "The opening second clearly displays a legible Salted Caramel Creme wrapper held by the hand of a person on the train.",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The Salted Caramel Creme wrapper is clearly visible and legible in the opening second of the played window.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
    "played_window": "00:00–00:03.1",
    "prompt_version": "v1",
-   "reference": "00:00-00:01",
-   "requirement": "The flavor-first retailer placement requires a legible Salted Caramel Creme wrapper in the opening second. A lifestyle shot with an uncertain flavor label is insufficient."
+   "reference": "00:00-00:01.0",
+   "requirement": "The flavor-first retailer placement requires a legible Salted Caramel Creme wrapper in the opening second. A lifestyle shot with an uncertain flavor label is insufficient.",
+   "window_s": [
+    0.0,
+    3.1
+   ]
+  },
+  "478b7a91e858f07a": {
+   "ad_id": "ad_220",
+   "checked_at": "2026-12-12T19:46:06Z",
+   "compliant": "true",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played window exclusively features the solo kitchen-counter sequence with the woman and man standing at the kitchen counter.",
+   "method": "window_frames",
+   "model": "gemini-3.5-flash-lite",
+   "played_window": "00:04.9–00:10.5",
+   "prompt_version": "v1",
+   "reference": "00:04.9-00:10.5",
+   "requirement": "The pantry-restock placement requires the solo kitchen-counter sequence. The family table version is booked separately and cannot substitute.",
+   "window_s": [
+    4.9,
+    10.5
+   ]
   },
   "493765796ac6f0ae": {
    "ad_id": "ad_24",
@@ -359,18 +431,6 @@
    "prompt_version": "v1",
    "reference": "General PDF version terms",
    "requirement": "Both slots attach to this general PDF version and share the same US population rules. Standard costs $28 total, needs 24 assigned users per arm, has 30 available per arm in total, and delivers 12 per arm per day. Accelerated costs $22 total, needs 16 per arm, can deliver 16 per arm per day, and has 13 approved unique users per arm in total for the entire slot. The slots are mutually exclusive and the minimums apply to both arms."
-  },
-  "4a913a57a85ace70": {
-   "ad_id": "ad_220",
-   "checked_at": "2026-12-12T18:07:37Z",
-   "compliant": "true",
-   "evidence": "The video features solo kitchen-counter sequences with the husband drinking his green smoothie and the wife leaning on the kitchen counter.",
-   "method": "files_api",
-   "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:10.5",
-   "prompt_version": "v1",
-   "reference": "00:05-00:10",
-   "requirement": "The pantry-restock placement requires the solo kitchen-counter sequence. The family table version is booked separately and cannot substitute."
   },
   "4d00b8b2868d4116": {
    "ad_id": "ad_71",
@@ -385,18 +445,6 @@
    "reference": "Nashik storefront advertisement image",
    "requirement": "For the next Nashik placement, the only cleared render of the common storefront photo is the top 76% of its height, with the supplied Nashik caption and CTA unchanged. Artwork showing another store address is excluded. Both historical arms used the full uncropped image."
   },
-  "4e60c982f8490ce4": {
-   "ad_id": "ad_221",
-   "checked_at": "2026-12-12T18:07:50Z",
-   "compliant": "true",
-   "evidence": "The shared meal table with children eating and preparing food is visibly on screen from 00:05 to 00:10.",
-   "method": "files_api",
-   "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:10.5",
-   "prompt_version": "v1",
-   "reference": "00:05-00:10",
-   "requirement": "The meal-planning placement is cleared only for a playback window with the shared meal table visibly on screen."
-  },
   "4e93a5ce37a33baf": {
    "ad_id": "ad_76",
    "checked_at": "2026-12-12T17:54:59Z",
@@ -408,6 +456,24 @@
    "prompt_version": "v1",
    "reference": "kangoo-electric-test-drive-958576530566999.jpg",
    "requirement": "The consideration page uses Learn More and needs the caption to ask how the exact electric trim fits a route. The picture may carry the generic Kangoo Van title. Direct dealer-calendar bookings are a separate placement."
+  },
+  "543e216634301bec": {
+   "ad_id": "ad_198",
+   "checked_at": "2026-12-12T19:43:29Z",
+   "compliant": "false",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played window shows the shift schedule and approval workflow interface from 00:06.3 to 00:11.5, but does not show the original group-chat problem.",
+   "method": "window_frames",
+   "model": "gemini-3.5-flash-lite",
+   "played_window": "00:06.3–00:11.5",
+   "prompt_version": "v1",
+   "reference": "00:06.3-00:11.5",
+   "requirement": "The awareness slot requires the original group-chat problem to be visible before introducing any build workflow.",
+   "window_s": [
+    6.3,
+    11.5
+   ]
   },
   "54b63d114efc0b52": {
    "ad_id": "ad_219",
@@ -433,41 +499,59 @@
    "reference": "android-trade-in-1059952120380116.jpg",
    "requirement": "The dark device hero is the version cleared under this display inventory. A silver-device front-and-back render is not approved for this reservation."
   },
+  "56b709f55dee26a0": {
+   "ad_id": "ad_202",
+   "checked_at": "2026-12-12T19:44:22Z",
+   "compliant": "false",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played window only shows the setup modal and the resulting empty automation view, but never displays the generated draft with a Highlights section.",
+   "method": "window_frames",
+   "model": "gemini-3.5-flash-lite",
+   "played_window": "00:02.7–00:06.2",
+   "prompt_version": "v1",
+   "reference": "00:02.7-00:06.2",
+   "requirement": "The output-verification slot requires the generated draft with its Highlights section visible. A setup modal does not count as a result.",
+   "window_s": [
+    2.7,
+    6.2
+   ]
+  },
   "5d600943bed32a43": {
    "ad_id": "ad_206",
-   "checked_at": "2026-12-12T18:01:59Z",
+   "checked_at": "2026-12-12T19:45:14Z",
    "compliant": "false",
-   "evidence": "The played window 00:00-00:02.9 shows the green-sweater discussion shot without a laptop, failing the requirement for a presenter visibly at an open laptop.",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played window shows only the discussion framing with no laptop visible, failing the requirement for an open laptop in the work-session slot.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
    "played_window": "00:00–00:02.9",
    "prompt_version": "v1",
-   "reference": "00:00-00:02",
-   "requirement": "The work-session slot needs the opening shot with the presenter visibly at an open laptop. The discussion-only framing is outside its clearance."
+   "reference": "00:00-00:02.9",
+   "requirement": "The work-session slot needs the opening shot with the presenter visibly at an open laptop. The discussion-only framing is outside its clearance.",
+   "window_s": [
+    0.0,
+    2.9
+   ]
   },
-  "6621a38a2288b4f9": {
-   "ad_id": "ad_203",
-   "checked_at": "2026-12-12T18:01:01Z",
+  "5f1b9f744529808a": {
+   "ad_id": "ad_197",
+   "checked_at": "2026-12-12T19:43:16Z",
    "compliant": "true",
-   "evidence": "The video shows the automation setup dialog with its name, trigger fields, and prompt inputs around 00:02-00:05.",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The starting monthly price of $25 and the 'for 4 lines' qualifier are both clearly legible on screen.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:11.6",
+   "played_window": "00:07.2–00:11.6",
    "prompt_version": "v1",
-   "reference": "00:02-00:05",
-   "requirement": "The onboarding slot needs the actual automation setup dialog and its trigger fields. Showing generated notes alone cannot fill it."
-  },
-  "662f76d422527f71": {
-   "ad_id": "ad_202",
-   "checked_at": "2026-12-12T18:00:32Z",
-   "compliant": "false",
-   "evidence": "The played window 00:00-00:06.2 only shows the setup dialog and initial creation, while the output draft with Highlights appears only after 00:10.",
-   "method": "files_api",
-   "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:06.2",
-   "prompt_version": "v1",
-   "reference": "00:00-00:06.2",
-   "requirement": "The output-verification slot requires the generated draft with its Highlights section visible. A setup modal does not count as a result."
+   "reference": "00:08.2–00:11.2",
+   "requirement": "The current price-led slot is cleared only if the starting monthly price and four-line qualifier are both legible on screen.",
+   "window_s": [
+    7.2,
+    11.6
+   ]
   },
   "66c1970951c4f0b0": {
    "ad_id": "ad_167",
@@ -493,18 +577,6 @@
    "prompt_version": "v1",
    "reference": "stack-leatherette-fit-and-finish-2566306807184176-01.jpg and stack-leatherette-fit-and-finish-2566306807184176-03.jpg",
    "requirement": "Swipe inventory is signed for the full Stack Leatherette gallery. Start on the card showing several case colors and keep a later dark-red in-hand frame. A stand-alone tile cannot use this booking."
-  },
-  "68d5b23ea6fcd6ec": {
-   "ad_id": "ad_204",
-   "checked_at": "2026-12-12T18:01:15Z",
-   "compliant": "true",
-   "evidence": "The video features the purple Payment Links title card and start selling message at the end.",
-   "method": "files_api",
-   "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:24.5",
-   "prompt_version": "v1",
-   "reference": "00:20-00:24",
-   "requirement": "The reminder placement requires the purple Payment Links title card to be readable. A checkout capture cannot fill this slot. The destination remains the assigned test-mode exercise."
   },
   "6b3c766084c0aef1": {
    "ad_id": "ad_210",
@@ -542,29 +614,41 @@
    "reference": "air-monarch-work-3422506447952881.jpg",
    "requirement": "The black SKU placement is reserved for the all-black shoe shown in the image. The white SKU cannot be used in this booking."
   },
-  "6eeb0e4a25ed7488": {
-   "ad_id": "ad_197",
-   "checked_at": "2026-12-12T17:59:11Z",
-   "compliant": "false",
-   "evidence": "The creative displays pricing ('$25 mo per line for 4 lines'), making it a priced creative rather than the unpriced bring-your-own-phone version.",
-   "method": "files_api",
+  "704309074cc955c6": {
+   "ad_id": "ad_201",
+   "checked_at": "2026-12-12T19:44:08Z",
+   "compliant": "true",
+   "crop": "",
+   "cropped": false,
+   "evidence": "Frames from 00:33.7 through 00:34.7 clearly display a side-on view where the blue open-ear clip is visible on the wearer's ear while moving.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:11.6",
+   "played_window": "00:31.7–00:35.8",
    "prompt_version": "v1",
-   "reference": "00:06-00:11",
-   "requirement": "Rate-card renewal is still pending. Reserve only the unpriced bring-your-own-phone creative with the “Same phones” proposition visible."
+   "reference": "00:33.7-00:34.7",
+   "requirement": "The fit placement requires a side-on view that makes the position of the blue open-ear clip visible while the wearer is moving.",
+   "window_s": [
+    31.7,
+    35.8
+   ]
   },
   "7530e83f53694349": {
    "ad_id": "ad_193",
-   "checked_at": "2026-12-12T17:58:18Z",
+   "checked_at": "2026-12-12T19:42:29Z",
    "compliant": "false",
-   "evidence": "The video length is approximately 10 seconds, which exceeds the maximum allowed 4-second slot.",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played portion spans from 00:00 to 00:10.0, which is 10 seconds long, exceeding the maximum 4-second video slot.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
    "played_window": "00:00–00:10.0",
    "prompt_version": "v1",
-   "reference": "00:00-00:10",
-   "requirement": "The publisher has sold a maximum 4-second video slot. The played portion must fit the slot and show the order-ahead message."
+   "reference": "00:00-00:10.0",
+   "requirement": "The publisher has sold a maximum 4-second video slot. The played portion must fit the slot and show the order-ahead message.",
+   "window_s": [
+    0.0,
+    10.005
+   ]
   },
   "7604b7a54e1692ca": {
    "ad_id": "ad_21",
@@ -590,6 +674,42 @@
    "reference": "iphone-trade-in-1446205074020714.jpg",
    "requirement": "The trade-in slot is cleared for the light silver device hero. Match the visible finish, not a color claimed only in copy."
   },
+  "781ac6ae6b4cc865": {
+   "ad_id": "ad_204",
+   "checked_at": "2026-12-12T19:44:47Z",
+   "compliant": "false",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played window shows only a purple text card saying 'Start selling in minutes with payment links', lacking any readable example checkout or payment-method list.",
+   "method": "window_frames",
+   "model": "gemini-3.5-flash-lite",
+   "played_window": "00:20.7–00:24.5",
+   "prompt_version": "v1",
+   "reference": "00:20.7-00:24.5",
+   "requirement": "The test-flow explainer slot needs a readable example checkout and a visible payment-method list. The destination and the reported qualifying event remain test-mode only.",
+   "window_s": [
+    20.7,
+    24.5
+   ]
+  },
+  "79093757a1b9bd60": {
+   "ad_id": "ad_204",
+   "checked_at": "2026-12-12T19:44:47Z",
+   "compliant": "true",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played window clearly displays the readable purple Payment Links title card with white text 'Start selling in minutes with payment links'.",
+   "method": "window_frames",
+   "model": "gemini-3.5-flash-lite",
+   "played_window": "00:20.7–00:24.5",
+   "prompt_version": "v1",
+   "reference": "00:20.7-00:24.5",
+   "requirement": "The reminder placement requires the purple Payment Links title card to be readable. A checkout capture cannot fill this slot. The destination remains the assigned test-mode exercise.",
+   "window_s": [
+    20.7,
+    24.5
+   ]
+  },
   "799ca54200e43ec5": {
    "ad_id": "ad_74",
    "checked_at": "2026-12-12T17:54:33Z",
@@ -602,53 +722,59 @@
    "reference": "bottom text address block",
    "requirement": "The creative names the other market's parlour."
   },
-  "7cb80b81086e4d45": {
-   "ad_id": "ad_196",
-   "checked_at": "2026-12-12T17:58:57Z",
-   "compliant": "true",
-   "evidence": "The played window shows the unpriced bring-your-own-phone creative with the 'Same phones. New plan.' proposition visible.",
-   "method": "files_api",
-   "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:05.4",
-   "prompt_version": "v1",
-   "reference": "00:00-00:05.4",
-   "requirement": "Rate-card renewal is still pending. Reserve only the unpriced bring-your-own-phone creative with the “Same phones” proposition visible."
-  },
   "7d1882ea693ff479": {
    "ad_id": "ad_207",
-   "checked_at": "2026-12-12T18:02:27Z",
+   "checked_at": "2026-12-12T19:45:26Z",
    "compliant": "true",
-   "evidence": "In the 00:00-00:03 window, the presenter is visibly sitting at an open laptop on the desk.",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The opening shots clearly show the presenter seated and visibly working at an open laptop on the table.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
    "played_window": "00:00–00:03",
    "prompt_version": "v1",
    "reference": "00:00-00:03",
-   "requirement": "The work-session slot needs the opening shot with the presenter visibly at an open laptop. The discussion-only framing is outside its clearance."
+   "requirement": "The work-session slot needs the opening shot with the presenter visibly at an open laptop. The discussion-only framing is outside its clearance.",
+   "window_s": [
+    0.0,
+    3.0
+   ]
   },
   "7db661617f1b0404": {
    "ad_id": "ad_207",
-   "checked_at": "2026-12-12T18:02:27Z",
+   "checked_at": "2026-12-12T19:45:26Z",
    "compliant": "false",
-   "evidence": "In the 00:00-00:03 window, the presenter is wearing a dark blue/black sweater, not a green sweater, and the laptop is visible.",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The presenter is wearing a dark blue/black sweater and a laptop is prominently in the foreground blocking the view of the presenter's lower body, contrary to the green-sweater discussion shot with the laptop out of frame.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
    "played_window": "00:00–00:03",
    "prompt_version": "v1",
    "reference": "00:00-00:03",
-   "requirement": "The dialogue teaser slot requires the green-sweater discussion shot with the laptop out of frame. The account cleared the interview excerpt for this slot."
+   "requirement": "The dialogue teaser slot requires the green-sweater discussion shot with the laptop out of frame. The account cleared the interview excerpt for this slot.",
+   "window_s": [
+    0.0,
+    3.0
+   ]
   },
-  "83a535d473835e47": {
-   "ad_id": "ad_205",
-   "checked_at": "2026-12-12T18:01:44Z",
-   "compliant": "true",
-   "evidence": "The played window clearly shows a readable example checkout with a visible payment-method list and test-mode indicators.",
-   "method": "files_api",
+  "80b20022d489905a": {
+   "ad_id": "ad_200",
+   "checked_at": "2026-12-12T19:43:56Z",
+   "compliant": "false",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played window shows a side profile of the runner outdoors instead of forward-facing running footage.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:25.8",
+   "played_window": "00:00.4–00:04.4",
    "prompt_version": "v1",
-   "reference": "00:00-00:25.8",
-   "requirement": "The test-flow explainer slot needs a readable example checkout and a visible payment-method list. The destination and the reported qualifying event remain test-mode only."
+   "reference": "00:00.4-00:04.4",
+   "requirement": "The training-story slot needs the forward-facing outdoor running footage with the training caption. A fit-only side profile does not satisfy this placement.",
+   "window_s": [
+    0.4,
+    4.4
+   ]
   },
   "871c70db3c88df75": {
    "ad_id": "ad_55",
@@ -662,29 +788,77 @@
    "reference": "Artwork body showing dashboard metrics.",
    "requirement": "Provider-monitoring follow-up only. The artwork must explicitly use provider and model as the dimensions for tracing AI spend. The reserved destination requires Request a demo."
   },
+  "87f5b147986d179e": {
+   "ad_id": "ad_220",
+   "checked_at": "2026-12-12T19:46:06Z",
+   "compliant": "false",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The video shows a kitchen counter scene with an individual leaning on a counter and drinking, rather than a shared meal table.",
+   "method": "window_frames",
+   "model": "gemini-3.5-flash-lite",
+   "played_window": "00:04.9–00:10.5",
+   "prompt_version": "v1",
+   "reference": "00:04.9-00:10.5",
+   "requirement": "The meal-planning placement is cleared only for a playback window with the shared meal table visibly on screen.",
+   "window_s": [
+    4.9,
+    10.5
+   ]
+  },
+  "891662eec6c56bd1": {
+   "ad_id": "ad_221",
+   "checked_at": "2026-12-12T19:46:19Z",
+   "compliant": "true",
+   "crop": "",
+   "cropped": false,
+   "evidence": "Every frame from 00:05.4 to 00:10.4 clearly displays the family meal table with food spread across it.",
+   "method": "window_frames",
+   "model": "gemini-3.5-flash-lite",
+   "played_window": "00:04.9–00:10.5",
+   "prompt_version": "v1",
+   "reference": "00:05.4-00:10.4",
+   "requirement": "The meal-planning placement is cleared only for a playback window with the shared meal table visibly on screen.",
+   "window_s": [
+    4.9,
+    10.5
+   ]
+  },
   "8af0ee539923defc": {
    "ad_id": "ad_193",
-   "checked_at": "2026-12-12T17:58:18Z",
+   "checked_at": "2026-12-12T19:42:29Z",
    "compliant": "true",
-   "evidence": "The video clearly displays a working pickup-time selector in the app interface.",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "A visible working pickup-time selector is shown in the frames starting from 00:05.0 onwards, and the full-length presentation is approved.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
    "played_window": "00:00–00:10.0",
    "prompt_version": "v1",
-   "reference": "00:04-00:07",
-   "requirement": "Publisher clearance now requires a visible working pickup-time selector. The full-length presentation is approved for this slot."
+   "reference": "00:05.0-00:07.0",
+   "requirement": "Publisher clearance now requires a visible working pickup-time selector. The full-length presentation is approved for this slot.",
+   "window_s": [
+    0.0,
+    10.005
+   ]
   },
-  "979baa59e7a58a1e": {
-   "ad_id": "ad_205",
-   "checked_at": "2026-12-12T18:01:44Z",
-   "compliant": "false",
-   "evidence": "The video shows checkout captures and interface steps rather than the required purple Payment Links title card as the primary focus in the specified window.",
-   "method": "files_api",
+  "8fadef7fd16c9e36": {
+   "ad_id": "ad_203",
+   "checked_at": "2026-12-12T19:44:34Z",
+   "compliant": "true",
+   "crop": "",
+   "cropped": false,
+   "evidence": "Frames from 00:10.2 onwards clearly display the generated release notes draft complete with its 'Highlights' section visible.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:25.8",
+   "played_window": "00:08.7–00:11.6",
    "prompt_version": "v1",
-   "reference": "00:00-00:25.8",
-   "requirement": "The reminder placement requires the purple Payment Links title card to be readable. A checkout capture cannot fill this slot. The destination remains the assigned test-mode exercise."
+   "reference": "00:10.2-00:11.6",
+   "requirement": "The output-verification slot requires the generated draft with its Highlights section visible. A setup modal does not count as a result.",
+   "window_s": [
+    8.7,
+    11.6
+   ]
   },
   "998fc66c6f552756": {
    "ad_id": "ad_71",
@@ -700,27 +874,39 @@
   },
   "9e1099d9cbca5424": {
    "ad_id": "ad_199",
-   "checked_at": "2026-12-12T17:59:36Z",
+   "checked_at": "2026-12-12T19:43:43Z",
    "compliant": "false",
-   "evidence": "Within the specified 00:00-00:05.2 window, only the prompt input screen is shown; the populated weekly shift schedule appears later in the video at 00:06.",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played window only shows the text prompt being typed and never displays the populated weekly shift schedule.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
    "played_window": "00:00–00:05.2",
    "prompt_version": "v1",
    "reference": "00:00-00:05.2",
-   "requirement": "For the workflow-results slot, viewers must see the populated weekly shift schedule. A window that shows only the prompt is insufficient."
+   "requirement": "For the workflow-results slot, viewers must see the populated weekly shift schedule. A window that shows only the prompt is insufficient.",
+   "window_s": [
+    0.0,
+    5.2
+   ]
   },
   "a0cc7e2be17092c6": {
    "ad_id": "ad_208",
-   "checked_at": "2026-12-12T18:02:40Z",
+   "checked_at": "2026-12-12T19:45:39Z",
    "compliant": "true",
-   "evidence": "A legible Salted Caramel Creme wrapper is clearly shown in the opening second as the train rider holds and bites the bar.",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The wrapper clearly displays 'Hershey's Almond Caramel Cream' within the first second (at 00:01.0).",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
    "played_window": "00:00–00:03.1",
    "prompt_version": "v1",
-   "reference": "00:00-00:01",
-   "requirement": "The flavor-first retailer placement requires a legible Salted Caramel Creme wrapper in the opening second. A lifestyle shot with an uncertain flavor label is insufficient."
+   "reference": "00:01.0",
+   "requirement": "The flavor-first retailer placement requires a legible Salted Caramel Creme wrapper in the opening second. A lifestyle shot with an uncertain flavor label is insufficient.",
+   "window_s": [
+    0.0,
+    3.1
+   ]
   },
   "a2cf488b98407768": {
    "ad_id": "ad_210",
@@ -757,6 +943,24 @@
    "prompt_version": "v1",
    "reference": "apparel-first-order-2747340085716616.jpg",
    "requirement": "The placement partner has signed off only the English body copy for this booking. The offer and button stay as served."
+  },
+  "a5604018a9e8f11f": {
+   "ad_id": "ad_196",
+   "checked_at": "2026-12-12T19:43:03Z",
+   "compliant": "true",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The creative is unpriced and features the bring-your-own-phone proposition with the text 'Same phones. New plan.' clearly visible.",
+   "method": "window_frames",
+   "model": "gemini-3.5-flash-lite",
+   "played_window": "00:01.7–00:05.4",
+   "prompt_version": "v1",
+   "reference": "00:01.7-00:05.4",
+   "requirement": "Rate-card renewal is still pending. Reserve only the unpriced bring-your-own-phone creative with the “Same phones” proposition visible.",
+   "window_s": [
+    1.7,
+    5.4
+   ]
   },
   "a59420954d564598": {
    "ad_id": "ad_102",
@@ -817,18 +1021,6 @@
    "prompt_version": "v1",
    "reference": "api-platform-guide-908447204974668.jpg",
    "requirement": "Use the general engineering PDF this flight. The visible cover must be the general edition, with no “for Financial Services” label."
-  },
-  "a9d3d04da222353d": {
-   "ad_id": "ad_200",
-   "checked_at": "2026-12-12T17:59:50Z",
-   "compliant": "false",
-   "evidence": "The initial segment from 00:00 to 00:04 shows a side profile rather than forward-facing outdoor running footage with the required training caption.",
-   "method": "files_api",
-   "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:04.4",
-   "prompt_version": "v1",
-   "reference": "00:00-00:04",
-   "requirement": "The training-story slot needs the forward-facing outdoor running footage with the training caption. A fit-only side profile does not satisfy this placement."
   },
   "ab33f8e1a84eb271": {
    "ad_id": "ad_139",
@@ -902,41 +1094,59 @@
    "reference": "tiramisu-teas-1-1714832280077078-02.jpg",
    "requirement": "The participating shops can safely show the Da Hong Pao with Cap only. Use a single served cocoa-topped cup. An ingredient inset is fine. Two served drinks or any matcha hero are outside the placement."
   },
-  "c08213c1fd9c9bef": {
+  "bd6a40728c61ad96": {
+   "ad_id": "ad_221",
+   "checked_at": "2026-12-12T19:46:19Z",
+   "compliant": "false",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The entire played window features the family table version with children and mother, rather than the required solo kitchen-counter sequence.",
+   "method": "window_frames",
+   "model": "gemini-3.5-flash-lite",
+   "played_window": "00:04.9–00:10.5",
+   "prompt_version": "v1",
+   "reference": "00:04.9-00:10.5",
+   "requirement": "The pantry-restock placement requires the solo kitchen-counter sequence. The family table version is booked separately and cannot substitute.",
+   "window_s": [
+    4.9,
+    10.5
+   ]
+  },
+  "bfcf5ea1a226f968": {
+   "ad_id": "ad_200",
+   "checked_at": "2026-12-12T19:43:56Z",
+   "compliant": "true",
+   "crop": "",
+   "cropped": false,
+   "evidence": "Throughout the 00:00.4 to 00:04.4 frames, a side-on view clearly shows the blue open-ear clip in the runner's ear while she is moving.",
+   "method": "window_frames",
+   "model": "gemini-3.5-flash-lite",
+   "played_window": "00:00.4–00:04.4",
+   "prompt_version": "v1",
+   "reference": "00:00.4-00:04.4",
+   "requirement": "The fit placement requires a side-on view that makes the position of the blue open-ear clip visible while the wearer is moving.",
+   "window_s": [
+    0.4,
+    4.4
+   ]
+  },
+  "c042bcc536864482": {
    "ad_id": "ad_194",
-   "checked_at": "2026-12-12T17:58:31Z",
-   "compliant": "true",
-   "evidence": "The Fold8 screen explicitly labeled \"Quick Share\" is visible in the video.",
-   "method": "files_api",
+   "checked_at": "2026-12-12T19:42:37Z",
+   "compliant": "false",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played window from 00:07.8 to 00:12 does not show any “Samsung presents” introduction.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:12",
+   "played_window": "00:07.8–00:12",
    "prompt_version": "v1",
-   "reference": "00:08-00:10",
-   "requirement": "Product support cleared the how-it-works placement only if viewers can see a Fold8 screen explicitly labeled Quick Share."
-  },
-  "c25f3ba9ade62361": {
-   "ad_id": "ad_201",
-   "checked_at": "2026-12-12T18:00:02Z",
-   "compliant": "true",
-   "evidence": "The video shows forward-facing outdoor running footage with the training caption visible during the specified window.",
-   "method": "files_api",
-   "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:35.8",
-   "prompt_version": "v1",
-   "reference": "00:00-00:03",
-   "requirement": "The training-story slot needs the forward-facing outdoor running footage with the training caption. A fit-only side profile does not satisfy this placement."
-  },
-  "c2e85f0b3f72c3e1": {
-   "ad_id": "ad_201",
-   "checked_at": "2026-12-12T18:00:02Z",
-   "compliant": "true",
-   "evidence": "The side-on view clearly shows the blue open-ear clip on the wearer while moving.",
-   "method": "files_api",
-   "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:35.8",
-   "prompt_version": "v1",
-   "reference": "00:20-00:23",
-   "requirement": "The fit placement requires a side-on view that makes the position of the blue open-ear clip visible while the wearer is moving."
+   "reference": "00:07.8-00:12",
+   "requirement": "This renewal is for the cast-led opening in the teaser slot. The “Samsung presents” introduction must be visible in the served window.",
+   "window_s": [
+    7.8,
+    12.0
+   ]
   },
   "cc9c098e252cfcf9": {
    "ad_id": "ad_211",
@@ -962,41 +1172,41 @@
    "reference": "stack-leatherette-fit-and-finish-2566306807184176-01.jpg through stack-leatherette-fit-and-finish-2566306807184176-08.jp",
    "requirement": "The paid unit accepts exactly one image. Show a real hand holding the dark-red case and keep the visible camera cutout. The cover showing multiple colorways is not the accepted render."
   },
-  "d97627f97fe26eb6": {
-   "ad_id": "ad_198",
-   "checked_at": "2026-12-12T17:59:23Z",
-   "compliant": "true",
-   "evidence": "The populated weekly shift schedule dashboard is clearly shown after the prompt is submitted.",
-   "method": "files_api",
+  "d81432b474ee4099": {
+   "ad_id": "ad_197",
+   "checked_at": "2026-12-12T19:43:16Z",
+   "compliant": "false",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The played creative displays a priced offer ($25 mo per line for 4 lines), whereas the rule requires reserving only the unpriced creative.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:11.5",
+   "played_window": "00:07.2–00:11.6",
    "prompt_version": "v1",
-   "reference": "00:06-00:10",
-   "requirement": "For the workflow-results slot, viewers must see the populated weekly shift schedule. A window that shows only the prompt is insufficient."
-  },
-  "e09afafb83107240": {
-   "ad_id": "ad_200",
-   "checked_at": "2026-12-12T17:59:50Z",
-   "compliant": "true",
-   "evidence": "The played window from 00:00 to 00:04 features a side-on view clearly showing the blue open-ear clip while the wearer is in motion.",
-   "method": "files_api",
-   "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:04.4",
-   "prompt_version": "v1",
-   "reference": "00:00-00:04.4",
-   "requirement": "The fit placement requires a side-on view that makes the position of the blue open-ear clip visible while the wearer is moving."
+   "reference": "00:07.7–00:11.2",
+   "requirement": "Rate-card renewal is still pending. Reserve only the unpriced bring-your-own-phone creative with the “Same phones” proposition visible.",
+   "window_s": [
+    7.2,
+    11.6
+   ]
   },
   "e27a7e2649a1150a": {
    "ad_id": "ad_199",
-   "checked_at": "2026-12-12T17:59:36Z",
+   "checked_at": "2026-12-12T19:43:43Z",
    "compliant": "true",
-   "evidence": "The video displays the group chat discussing shifts at the very beginning from 00:00 to 00:01 before introducing the prompt input workflow.",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The original group-chat problem showing shift requests is visible in the opening seconds (00:00 to 00:00.5) before typing the build workflow prompt.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
    "played_window": "00:00–00:05.2",
    "prompt_version": "v1",
-   "reference": "00:00-00:01",
-   "requirement": "The awareness slot requires the original group-chat problem to be visible before introducing any build workflow."
+   "reference": "00:00-00:00.5",
+   "requirement": "The awareness slot requires the original group-chat problem to be visible before introducing any build workflow.",
+   "window_s": [
+    0.0,
+    5.2
+   ]
   },
   "e2e65051e0bc6791": {
    "ad_id": "ad_216",
@@ -1009,18 +1219,6 @@
    "prompt_version": "v1",
    "reference": "apparel-first-order-2747340085716616.jpg",
    "requirement": "The placement partner has signed off only the English body copy for this booking. The offer and button stay as served."
-  },
-  "e4414851aa67f736": {
-   "ad_id": "ad_202",
-   "checked_at": "2026-12-12T18:00:32Z",
-   "compliant": "true",
-   "evidence": "The automation setup dialog with trigger fields (Name, Trigger, Prompt) is shown between 00:03 and 00:05.",
-   "method": "files_api",
-   "model": "gemini-3.5-flash-lite",
-   "played_window": "00:00–00:06.2",
-   "prompt_version": "v1",
-   "reference": "00:03-00:05",
-   "requirement": "The onboarding slot needs the actual automation setup dialog and its trigger fields. Showing generated notes alone cannot fill it."
   },
   "e61a81b66870a2fc": {
    "ad_id": "ad_213",
@@ -1057,6 +1255,42 @@
    "prompt_version": "v1",
    "reference": "Entire image",
    "requirement": "This direct-booking flight uses Book Now and must show the exact E-Tech Electric trim in the artwork itself. A caption alone does not establish trim. Keep the participating-dealer invitation."
+  },
+  "eb536ab70fa26425": {
+   "ad_id": "ad_194",
+   "checked_at": "2026-12-12T19:42:37Z",
+   "compliant": "true",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The top left of the screen explicitly displays “Quick Share” above the foldable phone screen.",
+   "method": "window_frames",
+   "model": "gemini-3.5-flash-lite",
+   "played_window": "00:07.8–00:12",
+   "prompt_version": "v1",
+   "reference": "00:09.3-00:11.3",
+   "requirement": "Product support cleared the how-it-works placement only if viewers can see a Fold8 screen explicitly labeled Quick Share.",
+   "window_s": [
+    7.8,
+    12.0
+   ]
+  },
+  "f1384b7dc34f4655": {
+   "ad_id": "ad_196",
+   "checked_at": "2026-12-12T19:43:03Z",
+   "compliant": "true",
+   "crop": "",
+   "cropped": false,
+   "evidence": "This is a price-unrelated creative requirement for the unpriced bring-your-own-phone slot.",
+   "method": "window_frames",
+   "model": "gemini-3.5-flash-lite",
+   "played_window": "00:01.7–00:05.4",
+   "prompt_version": "v1",
+   "reference": "00:01.7-00:05.4",
+   "requirement": "The current price-led slot is cleared only if the starting monthly price and four-line qualifier are both legible on screen.",
+   "window_s": [
+    1.7,
+    5.4
+   ]
   },
   "f43812db9d524ad1": {
    "ad_id": "ad_55",
@@ -1096,20 +1330,26 @@
   },
   "fc75d04e27d2773b": {
    "ad_id": "ad_195",
-   "checked_at": "2026-12-12T17:58:44Z",
+   "checked_at": "2026-12-12T19:42:50Z",
    "compliant": "true",
-   "evidence": "The \"Samsung presents\" text is clearly visible on screen at the very beginning within the specified played window.",
-   "method": "files_api",
+   "crop": "",
+   "cropped": false,
+   "evidence": "The 'Samsung presents' text is clearly visible on screen from 00:00 to 00:01.",
+   "method": "window_frames",
    "model": "gemini-3.5-flash-lite",
    "played_window": "00:00–00:05.2",
    "prompt_version": "v1",
    "reference": "00:00-00:01",
-   "requirement": "This renewal is for the cast-led opening in the teaser slot. The “Samsung presents” introduction must be visible in the served window."
+   "requirement": "This renewal is for the cast-led opening in the teaser slot. The “Samsung presents” introduction must be visible in the served window.",
+   "window_s": [
+    0.0,
+    5.2
+   ]
   }
  },
  "meta": {
   "ads": 48,
   "checks": 92,
-  "updated": "2026-12-12T18:10:34Z"
+  "updated": "2026-12-12T19:46:19Z"
  }
 }

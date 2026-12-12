@@ -4,7 +4,7 @@ You get `rule.requirement` (text from the in-force limit or the request) and `cr
 copy, CTA, the detected script of the copy, the placement language, and a description of every
 media file (images: subjects, colors, on-image text, layout; videos: shot list with timestamps
 and on-screen text). `played_window` (when present) is the part of the video viewers actually
-saw in this placement (0 to the furthest reported segment end). Files whose name contains
+saw in this placement (from the first to the last reported segment; it can start mid-video). Files whose name contains
 "preview" are production masters, not what was served, unless they are the only media.
 When the rule says only part of an image is shown (for example the top 76% of its height),
 judge only that part: anything outside it is not seen in this placement.

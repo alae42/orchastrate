@@ -32,17 +32,22 @@ def video_duration_s(path: Path) -> float | None:
         cap.release()
 
 
-def sample_frames(path: Path, every_s: float = 0.5, max_frames: int = 80) -> list[tuple[float, bytes]]:
+def sample_frames(path: Path, every_s: float = 0.5, max_frames: int = 80,
+                  start_s: float = 0.0, end_s: float | None = None) -> list[tuple[float, bytes]]:
+    """JPEG frames every `every_s` seconds between start_s and end_s (default: the whole video),
+    labelled with their time from the start of the video."""
     import cv2
     cap = cv2.VideoCapture(str(path))
     out = []
     try:
         fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
         total = cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0
-        if total and fps:  # spread the frames over the whole video, not just its first 40 s
-            every_s = max(every_s, round(total / fps / max_frames, 2))
-        t = 0.0
-        while len(out) < max_frames and (not total or t * fps < total):
+        stop = min(end_s, total / fps) if (end_s is not None and total and fps) else (end_s if end_s is not None else (total / fps if total and fps else None))
+        span = (stop - start_s) if stop is not None else None
+        if span:  # spread at most max_frames over the span, not just its first max_frames * every_s
+            every_s = max(every_s, round(span / max_frames, 2))
+        t = start_s
+        while len(out) < max_frames and (stop is None or t <= stop + 1e-6):
             cap.set(cv2.CAP_PROP_POS_MSEC, t * 1000)
             ok, frame = cap.read()
             if not ok:
@@ -149,12 +154,26 @@ class VisionClient:
             pass
         raise ProviderCallFailed("vision upload failed: file processing did not finish")
 
-    def ask_media(self, paths: list[Path], prompt: str, image_bytes: dict | None = None) -> tuple[dict, dict, str]:
+    def ask_media(self, paths: list[Path], prompt: str, image_bytes: dict | None = None,
+                  video_windows: dict | None = None) -> tuple[dict, dict, str]:
         """One JSON answer about the given media. Images go inline (image_bytes can replace a file's
         bytes, e.g. with the cropped render a rule says is shown); videos go through the Files API
         (deleted afterwards). If an upload or the call fails, videos are sent as labelled frames."""
         from google.genai import types
         image_bytes = image_bytes or {}
+        if video_windows:  # only the part that played: frames from that window, nothing else
+            parts: list = []
+            for p in paths:
+                if p.suffix.lower() == ".mp4" and p in video_windows:
+                    start, end = video_windows[p]
+                    parts.append(f"Frames of {p.name} from the window that played ({start:.1f}s to {end:.1f}s):")
+                    for t, jpg in sample_frames(p, every_s=0.5, start_s=start, end_s=end):
+                        parts.append(f"Frame at {int(t // 60):02d}:{t % 60:04.1f}")
+                        parts.append(types.Part.from_bytes(data=jpg, mime_type="image/jpeg"))
+                elif p.suffix.lower() != ".mp4":
+                    parts.append(_image_part(p, image_bytes.get(p)))
+            out, usage = self._generate(parts + [prompt])
+            return out, usage, "window_frames"
         uploaded = []
         try:
             parts: list = []
