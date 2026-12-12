@@ -115,7 +115,8 @@ def write_narrative(rc, req: dict, spec, options, alloc, tc) -> tuple[dict, dict
         validator=NarrativeOut.model_validate, case_id=req["case_id"], max_rounds=4, max_tokens=3500)
     narrative = finalize(rc.ds, req, spec, obj, pack, alloc)
     return narrative, {"pack_chars": len(messages[1]["content"]), "raw": raw, "parsed": obj.model_dump(),
-                       "tool_calls": tool_log, "usage": usage, "wants": pack["wants"], "tests": pack["tests"]}
+                       "tool_calls": tool_log, "usage": usage, "wants": pack["wants"], "tests": pack["tests"],
+                       "pack": pack}
 
 
 def finalize(ds, req: dict, spec, out: NarrativeOut, pack: dict, alloc) -> dict:

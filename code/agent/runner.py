@@ -137,7 +137,7 @@ def run(args) -> int:
              "in_tokens": sum(t["usage"]["in_tokens"] for t in traces.values()),
              "out_tokens": sum(t["usage"]["out_tokens"] for t in traces.values())}
     summary = {
-        "run_id": run_id, "mode": "llm" if use_llm else "no-llm", "cases": len(ids), "output": str(out_path),
+        "run_id": run_id, "mode": "llm" if use_llm else "no-llm", "cases": len(ids), "case_ids": ids, "output": str(out_path),
         "csv_problems": csv_problems, "invalid_rows": invalid, "fallbacks": fallbacks,
         "spec_errors": [c for c in ids if isinstance(traces[c].get("spec"), dict) and traces[c]["spec"].get("error")],
         "narrative_errors": [c for c in ids if isinstance(traces[c].get("narrative"), dict) and traces[c]["narrative"].get("error")],

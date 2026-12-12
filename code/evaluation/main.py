@@ -1,0 +1,550 @@
+"""Evaluator: one verdict per case from its trace, plus a calibration on the 37 worked samples.
+
+    python code/evaluation/main.py --run latest            # scored run -> evaluation/evaluation.md + usage_report.md
+    python code/evaluation/main.py --run latest --no-judge # rule checks only (no LLM)
+
+Checks (re-derived from the dataset, independently of the agent code where possible):
+  Evidence  - brief and case scopes retrieved, performance queried, every cited id exists and was
+              published by as_of, every metric row's reports cited.
+  Reasoning - metrics recomputed from the cited records; numbers in findings and rationale traced to
+              the evidence; analyzed comparisons use recorded arms; test cost/timing recomputed;
+              timestamps inside the video and matching the cited segment.
+  Decision  - only eligible campaign options funded, whole dollars, caps and budget respected,
+              funded options pass the secondary limit with settled data, greedy order consistent
+              with the objective, booking rules (complete blocks, max bookings) respected.
+  Judge     - LLM score 1-5: does the text answer the question and stay supported by the facts?
+Verdict: FAIL on any hard check; WARN on soft issues; else PASS.
+"""
+from __future__ import annotations
+
+import argparse
+import csv
+import json
+import math
+import re
+import sys
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from fractions import Fraction
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import config  # noqa: E402
+from data.loader import id_num, load_dataset  # noqa: E402
+
+NUM_RE = re.compile(r"(?<![\w.])\$?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d+))?%?")
+
+
+# ------------------------------------------------------------------------------------------
+# independent recomputation helpers
+
+def _visible(date, as_of):
+    return date is not None and str(date) <= as_of
+
+
+def latest_report(rows, key_field, key, as_of):
+    rows = [r for r in rows if r[key_field] == key and _visible(r["reported_on"], as_of)]
+    if not rows:
+        return None
+    return max(rows, key=lambda r: (r["reported_on"], id_num(r["report_id"])))
+
+
+def recompute_option(ds, req, ad_id, scope_id):
+    as_of = req["as_of"]
+    dels = [d for d in ds.deliveries_by_scope.get(scope_id, []) if d["ad_id"] == ad_id and _visible(d["delivery_date"], as_of)]
+    spend = round(sum(float(d["spend_usd"]) for d in dels), 2)
+    outs, sts, num, den, ssts, ids = 0, [], 0, 0, [], []
+    for d in dels:
+        o = latest_report(ds.outcomes_by_delivery.get(d["delivery_id"], []), "event", req["success_event"], as_of)
+        s = latest_report(ds.secondary_by_delivery.get(d["delivery_id"], []), "metric", req["secondary_metric"], as_of)
+        if o is None:
+            sts.append("unavailable")
+        elif o["count"] is None:
+            sts.append("pending"); ids.append(o["report_id"])
+        else:
+            sts.append("confirmed"); outs += o["count"]; ids.append(o["report_id"])
+        if s is None:
+            ssts.append("unavailable")
+        elif s["numerator"] is None:
+            ssts.append("pending"); ids.append(s["report_id"])
+        else:
+            ssts.append("confirmed"); num += s["numerator"]; den += s["denominator"]; ids.append(s["report_id"])
+    p_status = "confirmed" if sts and all(x == "confirmed" for x in sts) else ("pending" if "pending" in sts else "unavailable")
+    s_status = "confirmed" if ssts and all(x == "confirmed" for x in ssts) and den else ("pending" if "pending" in ssts else "unavailable")
+    return {"spend": spend, "outcomes": outs if p_status == "confirmed" else None, "p_status": p_status,
+            "num": num if s_status == "confirmed" else None, "den": den if s_status == "confirmed" else None,
+            "s_status": s_status, "report_ids": ids, "deliveries": [d["delivery_id"] for d in dels]}
+
+
+def passes(num, den, op, limit):
+    rate = Fraction(100 * num, den)
+    lim = Fraction(str(limit))
+    return rate >= lim if op.startswith(">") else rate <= lim
+
+
+def in_force_limit(ds, scope_id, ad_id, as_of):
+    rows = [r for r in ds.limits_by_scope.get(scope_id, []) if r["ad_id"] == ad_id
+            and _visible(r["effective_on"], as_of) and _visible(r["reported_on"], as_of)]
+    return max(rows, key=lambda r: (r["effective_on"], r["reported_on"], id_num(r["limit_id"]))) if rows else None
+
+
+DATE_RE = re.compile(r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}(?:, \d{4})?\b|\b\d{4}-\d{2}-\d{2}\b"
+                     r"|\b\d{1,2}:\d{2}(?:\.\d)?\b")
+
+
+def numbers_in(text: str) -> list[float]:
+    """Numbers in free text, ignoring dates (Apr 27, 2026-04-27) and timestamps (00:04.5)."""
+    out = []
+    text = DATE_RE.sub(" ", text or "")
+    for m in NUM_RE.finditer(text):
+        whole = m.group(1).replace(",", "")
+        frac = m.group(2)
+        try:
+            out.append(float(f"{whole}.{frac}") if frac else float(whole))
+        except ValueError:
+            pass
+    return out
+
+
+def collect_numbers(obj, acc: set) -> set:
+    if isinstance(obj, bool) or obj is None:
+        return acc
+    if isinstance(obj, (int, float)):
+        acc.add(round(float(obj), 2))
+    elif isinstance(obj, str):
+        for n in numbers_in(obj):
+            acc.add(round(n, 2))
+    elif isinstance(obj, dict):
+        for v in obj.values():
+            collect_numbers(v, acc)
+    elif isinstance(obj, list):
+        for v in obj:
+            collect_numbers(v, acc)
+    return acc
+
+
+def date_numbers(req) -> set:
+    acc = set()
+    for k in ("as_of", "decision_deadline"):
+        v = req.get(k) or ""
+        for part in v.split("-"):
+            if part.isdigit():
+                acc.add(float(int(part)))
+    return acc
+
+
+# ------------------------------------------------------------------------------------------
+# per-case evaluation
+
+def evaluate_case(ds, trace: dict) -> dict:
+    cid = trace["case_id"]
+    req = ds.requests[cid]
+    as_of = req["as_of"]
+    row = trace.get("row") or {}
+    hard, soft, steps = [], [], []
+    budget = float(req["budget_usd"] or 0)
+
+    # ---- Evidence ------------------------------------------------------------------------
+    calls = trace.get("tool_calls") or []
+    names = Counter(c["name"] for c in calls)
+    if not any(c["name"] == "get_brief" and c["args"].get("campaign_id") == req["campaign_id"] for c in calls):
+        hard.append("E1 campaign brief not retrieved")
+    if not names.get("get_case_scopes"):
+        hard.append("E2 case scopes not retrieved")
+    if not names.get("query_performance"):
+        hard.append("E2 performance not queried")
+    from agent.validate import ref_visible
+    cited = [e.get("source_id") for e in row.get("evidence_refs_json", [])]
+    for sid in cited:
+        problem = ref_visible(ds, req, sid)
+        if problem:
+            hard.append(f"E3 citation problem: {problem}")
+    for c in calls:
+        for rid in c.get("result_ids") or []:
+            if rid.startswith(("outcome-report_", "secondary-report_")):
+                table = ds.outcome_reports if rid.startswith("outcome") else ds.secondary_reports
+                if rid in table and not _visible(table[rid]["reported_on"], as_of):
+                    hard.append(f"E3 tool returned {rid} published after the cutoff")
+    steps.append(f"tools: {dict(names)}")
+
+    # ---- Reasoning: recompute every metric row from the cited records --------------------
+    eligible = {s["scope_id"] for s in ds.scopes_by_case.get(cid, []) if s.get("eligible") == 1}
+    expected_keys = set()
+    for s in eligible:
+        for d in ds.deliveries_by_scope.get(s, []):
+            if _visible(d["delivery_date"], as_of):
+                expected_keys.add((d["ad_id"], s))
+    rows = row.get("decision_metrics_json", [])
+    got_keys = {(m["ad_variant_id"], m["scope"]["scope_id"]) for m in rows}
+    if got_keys != expected_keys:
+        hard.append(f"R1 metric rows {len(got_keys)} != eligible options with visible deliveries {len(expected_keys)}")
+    recomputed = {}
+    for m in rows:
+        key = (m["ad_variant_id"], m["scope"]["scope_id"])
+        rc = recompute_option(ds, req, *key)
+        recomputed[key] = rc
+        if abs(float(m.get("spend_usd") or 0) - rc["spend"]) > 0.01:
+            hard.append(f"R1 {key} spend {m.get('spend_usd')} != {rc['spend']}")
+        if m["primary"]["status"] != rc["p_status"] and not (rc["p_status"] == "confirmed" and m["primary"]["status"] == "unavailable"):
+            hard.append(f"R1 {key} primary status {m['primary']['status']} != {rc['p_status']}")
+        if m.get("qualifying_outcomes") != rc["outcomes"] and rc["p_status"] == "confirmed":
+            hard.append(f"R1 {key} outcomes {m.get('qualifying_outcomes')} != {rc['outcomes']}")
+        if req["objective"] == "cost_per_outcome" and rc["outcomes"]:
+            want = round(rc["spend"] / rc["outcomes"], 2)
+            if m["primary"]["value"] is None or abs(m["primary"]["value"] - want) > 0.005:
+                hard.append(f"R1 {key} cost per outcome {m['primary']['value']} != {want}")
+        sec = m["secondary"]
+        if sec["status"] != rc["s_status"]:
+            hard.append(f"R1 {key} secondary status {sec['status']} != {rc['s_status']}")
+        elif rc["s_status"] == "confirmed":
+            want = round(100 * rc["num"] / rc["den"], 2)
+            if abs((sec["value"] or 0) - want) > 0.005:
+                hard.append(f"R1 {key} secondary {sec['value']} != {want}")
+            if sec["meets_limit"] != passes(rc["num"], rc["den"], req["secondary_operator"], req["secondary_limit_pct"]):
+                hard.append(f"R1 {key} meets_limit wrong")
+        for rid in rc["report_ids"]:
+            if rid not in cited:
+                soft.append(f"E4 {key} report {rid} not cited")
+
+    # ---- Decision ------------------------------------------------------------------------
+    allocs = row.get("allocations_json", [])
+    total = 0.0
+    per_scope: Counter = Counter()
+    funded = set()
+    for a in allocs:
+        key = (a["ad_variant_id"], a["scope"]["scope_id"])
+        amt = a["allocation_usd"]
+        funded.add(key)
+        total += amt
+        per_scope[key[1]] += amt
+        if not isinstance(amt, int) and not float(amt).is_integer():
+            hard.append(f"D1 {key} amount {amt} not whole dollars")
+        if key[1] not in eligible:
+            hard.append(f"D1 {key} scope not eligible for this case")
+        if (ds.ads.get(key[0]) or {}).get("ad_source") != "campaign":
+            hard.append(f"D1 {key} is not a campaign ad")
+        rc = recomputed.get(key) or recompute_option(ds, req, *key)
+        if rc["p_status"] != "confirmed" or not rc["outcomes"]:
+            hard.append(f"D4 {key} funded without confirmed qualifying outcomes")
+        if rc["s_status"] != "confirmed" or not passes(rc["num"], rc["den"], req["secondary_operator"], req["secondary_limit_pct"]):
+            hard.append(f"D4 {key} funded without a settled passing secondary rate")
+        lim = in_force_limit(ds, key[1], key[0], as_of)
+        if lim is not None and amt > float(lim["max_spend_usd"]) + 1e-9:
+            hard.append(f"D2 {key} ${amt} above in-force {lim['limit_id']} ${lim['max_spend_usd']:g}")
+    for s, amt in per_scope.items():
+        cap = (ds.scopes.get(s) or {}).get("max_spend_usd")
+        if cap is not None and amt > float(cap) + 1e-9:
+            hard.append(f"D2 scope {s} ${amt:g} above cap ${cap:g}")
+    un = float(row.get("unallocated_budget_usd") or 0)
+    if total > budget + 1e-9 or abs(total + un - budget) > 0.005:
+        hard.append(f"D3 budget does not reconcile: {total:g} + {un:g} != {budget:g}")
+    cons = trace.get("constraints") or {}
+    for g in cons.get("groups") or []:
+        members = {tuple(x.split("@")) for x in g.get("members", [])}
+        spent = sum(a["allocation_usd"] for a in allocs if (a["ad_variant_id"], a["scope"]["scope_id"]) in members)
+        if spent > float(g["amount"]) + 1e-9:
+            hard.append(f"D2 shared cap {g['name']} ${g['amount']} exceeded (${spent})")
+    mode = ((trace.get("spec") or {}).get("parsed") or {}).get("booking", {}).get("mode", "standard")
+    if mode in ("indivisible_block", "reservation") and cons.get("quotes"):
+        maxb = ((trace.get("spec") or {}).get("parsed") or {}).get("booking", {}).get("max_bookings") or 1
+        if len(allocs) > maxb:
+            hard.append(f"D5 {len(allocs)} bookings exceed the maximum of {maxb}")
+        for a in allocs:
+            q = cons["quotes"].get(f"{a['ad_variant_id']}@{a['scope']['scope_id']}")
+            if q is None or abs(float(q["amount"]) - a["allocation_usd"]) > 0.005:
+                hard.append(f"D5 {a['ad_variant_id']} booking is not a complete signed block")
+    elif mode == "standard":
+        # greedy consistency: a better-ranked fundable option should not be left with room
+        opts = {o["option"]: o for o in trace.get("options", [])}
+        ranked = [o for o in opts.values() if o.get("fundable")]
+        if un >= 1 and ranked:
+            for o in ranked:
+                room = min([c for c in (o.get("ad_cap"), o.get("scope_cap"), o.get("extra_cap")) if c is not None] or [math.inf])
+                if room - (o.get("funded_usd") or 0) >= 1:
+                    scope_used = sum(x.get("funded_usd") or 0 for x in opts.values() if x["option"].split("@")[1] == o["option"].split("@")[1])
+                    scope_cap = o.get("scope_cap")
+                    if scope_cap is None or scope_cap - scope_used >= 1:
+                        if not cons.get("groups"):
+                            soft.append(f"D6 {o['option']} still had room while ${un:g} stayed unallocated")
+    steps.append("allocation: " + "; ".join(trace.get("allocation_steps") or ["none"]))
+    if trace.get("excluded"):
+        steps.append("excluded: " + "; ".join(f"{e['option']} ({e['reason']})" for e in trace["excluded"][:6]))
+
+    # ---- Reasoning: comparisons, creative, tests, numbers ----------------------------------
+    pack = (trace.get("narrative") or {}).get("pack") or {}
+    known = collect_numbers(pack, set()) | collect_numbers(trace.get("options"), set()) | collect_numbers(row.get("decision_metrics_json"), set())
+    known |= collect_numbers(row.get("allocations_json"), set()) | {round(un, 2), round(budget, 2)}
+    known |= collect_numbers(req["question"], set()) | date_numbers(req) | {0.0, 1.0, 2.0, 100.0}
+    known |= collect_numbers(trace.get("constraints"), set())
+    for c in row.get("comparisons_json", []):
+        if c.get("status") == "analyzed":
+            from data import visibility as V
+            rows_ab = V.visible_ab_rows(ds, c.get("comparison_id"), as_of)
+            if not rows_ab:
+                hard.append(f"R2 analyzed comparison {c.get('comparison_id')} not visible at the cutoff")
+            stray = [n for n in numbers_in(c.get("finding", "")) if round(n, 2) not in known]
+            if stray:
+                soft.append(f"R2 finding numbers not traced to evidence: {stray[:4]}")
+        elif c.get("status") == "proposed":
+            if c.get("comparison_id") is not None or not c.get("decision_rule"):
+                hard.append("R2 proposed comparison needs comparison_id null and a decision rule")
+            tests = (trace.get("narrative") or {}).get("tests") or []
+            if "estimated_cost_usd" in c and tests:
+                t = next((t for t in tests if t.get("estimated_cost_usd") == c["estimated_cost_usd"]), None)
+                if t is None:
+                    hard.append("R4 test cost not reproduced from the request terms")
+                elif abs(float(c.get("available_for_test_usd", -1)) - un) > 0.005:
+                    hard.append("R4 available_for_test_usd differs from the unallocated budget")
+                elif c.get("fits_budget") != (un + 1e-9 >= float(c["estimated_cost_usd"])):
+                    hard.append("R4 fits_budget inconsistent")
+    for cr in row.get("creative_recommendations_json", []):
+        sid = cr.get("source_id") or ""
+        ref = cr.get("reference") or ""
+        if sid.startswith("video-segment_") and sid in ds.segments and re.search(r"\d\d:\d\d", ref):
+            seg = ds.segments[sid]
+            from tools.evidence import ms_range
+            if ms_range(seg["segment_start_ms"], seg["segment_end_ms"]).split("\u2013")[0] not in ref:
+                soft.append(f"R3 reference {ref} does not match {sid} window")
+    rationale = row.get("rationale", "")
+    stray = [n for n in numbers_in(rationale) if round(n, 2) not in known]
+    if stray:
+        soft.append(f"R5 rationale numbers not traced to evidence: {stray[:5]}")
+    v = trace.get("validation") or {}
+    if v.get("fallback_used"):
+        soft.append(f"fallback text used ({v.get('fallback_reason')})")
+    for g in trace.get("gates") or []:
+        if g.get("compliant") == "unknown":
+            soft.append(f"gate {g['ad_id']}@{g['scope_id']} could not be verified (blocked conservatively)")
+
+    verdict = "FAIL" if hard else ("WARN" if soft else "PASS")
+    return {"case_id": cid, "verdict": verdict, "hard": hard, "soft": soft, "steps": steps,
+            "funded": sorted(f"{a}@{s}" for a, s in funded), "unallocated": un, "budget": budget,
+            "mode": trace.get("mode"), "n_options": len(rows)}
+
+
+# ------------------------------------------------------------------------------------------
+# LLM judge
+
+def judge_case(llm, ds, trace: dict) -> dict:
+    from llm.prompts import load_prompt
+    req = ds.requests[trace["case_id"]]
+    row = trace.get("row") or {}
+    facts = {
+        "question": req["question"], "objective": req["objective"], "success_event": req["success_event"],
+        "budget_usd": req["budget_usd"], "as_of": req["as_of"], "decision_deadline": req.get("decision_deadline"),
+        "secondary": f"{req['secondary_metric']} {req['secondary_operator']} {req['secondary_limit_pct']}%",
+        "allocations": row.get("allocations_json"), "unallocated_usd": row.get("unallocated_budget_usd"),
+        "options": [{k: o.get(k) for k in ("option", "spend_usd", "outcomes", "primary_value", "primary_status",
+                                           "secondary", "funded_usd", "fundable")} for o in trace.get("options", [])],
+        "excluded": trace.get("excluded"),
+        "plan_text": {"rationale": row.get("rationale"), "comparisons": row.get("comparisons_json"),
+                      "creative_recommendations": row.get("creative_recommendations_json")},
+    }
+    messages = [{"role": "system", "content": load_prompt("_system")},
+                {"role": "user", "content": load_prompt("judge") + "\n\nINPUT:\n" + json.dumps(facts, ensure_ascii=False, default=str)}]
+    try:
+        out, usage, _raw = llm.chat_json("judge", messages, case_id=trace["case_id"], max_tokens=600)
+        score = int(out.get("score", 0))
+        return {"score": max(1, min(5, score)), "missing": out.get("missing") or [], "issues": out.get("issues") or []}
+    except Exception as exc:
+        return {"score": None, "error": f"{type(exc).__name__}"}
+
+
+# ------------------------------------------------------------------------------------------
+# calibration on the worked samples
+
+def calibration(ds, traces: dict) -> dict:
+    path = ds.root / "sample_output.csv"
+    with open(path, encoding="utf-8", newline="") as fh:
+        gold = {r["case_id"]: r for r in csv.DictReader(fh)}
+    stats = Counter()
+    recalls = []
+    for cid, g in gold.items():
+        t = traces.get(cid)
+        if not t:
+            continue
+        row = t["row"]
+        stats["cases"] += 1
+        ours = sorted((a["ad_variant_id"], a["scope"]["scope_id"], a["allocation_usd"]) for a in row["allocations_json"])
+        theirs = sorted((a["ad_variant_id"], a["scope"]["scope_id"], a["allocation_usd"]) for a in json.loads(g["allocations_json"]))
+        stats["allocation_exact"] += ours == theirs
+        stats["unallocated_exact"] += abs(float(row["unallocated_budget_usd"]) - float(g["unallocated_budget_usd"])) < 1e-6
+        gm = {(m["ad_variant_id"], m["scope"]["scope_id"]): m for m in json.loads(g["decision_metrics_json"])}
+        om = {(m["ad_variant_id"], m["scope"]["scope_id"]): m for m in row["decision_metrics_json"]}
+        stats["metric_rows_gold"] += len(gm)
+        stats["metric_set_exact"] += set(gm) == set(om)
+        for k, m in gm.items():
+            o = om.get(k)
+            if not o:
+                continue
+            same = (o["primary"]["status"] == m["primary"]["status"] and o["secondary"]["status"] == m["secondary"]["status"]
+                    and o["secondary"]["meets_limit"] == m["secondary"]["meets_limit"]
+                    and ((o["primary"]["value"] is None and m["primary"]["value"] is None) or
+                         (o["primary"]["value"] is not None and m["primary"]["value"] is not None and abs(o["primary"]["value"] - m["primary"]["value"]) < 1e-6)))
+            stats["metric_rows_match"] += same
+        gold_ids = {e["source_id"] for e in json.loads(g["evidence_refs_json"])}
+        our_ids = {e["source_id"] for e in row["evidence_refs_json"]}
+        recalls.append(len(gold_ids & our_ids) / len(gold_ids) if gold_ids else 1.0)
+        stats["comparisons_presence"] += bool(row["comparisons_json"]) == bool(json.loads(g["comparisons_json"]))
+        stats["creative_presence"] += bool(row["creative_recommendations_json"]) == bool(json.loads(g["creative_recommendations_json"]))
+    stats_d = dict(stats)
+    stats_d["evidence_ref_recall"] = round(sum(recalls) / len(recalls), 3) if recalls else None
+    return stats_d
+
+
+# ------------------------------------------------------------------------------------------
+# report
+
+def load_traces(ids: list[str]) -> dict:
+    out = {}
+    for cid in ids:
+        p = config.TRACES_DIR / f"{cid}.json"
+        if p.exists():
+            out[cid] = json.loads(p.read_text(encoding="utf-8"))
+    return out
+
+
+def write_report(path: Path, run_id: str, results: list[dict], judges: dict, calib: dict | None, summary: dict) -> None:
+    counts = Counter(r["verdict"] for r in results)
+    check_counts = Counter()
+    for r in results:
+        for item in r["hard"] + r["soft"]:
+            check_counts[item.split(" ")[0]] += 1
+    scores = [j["score"] for j in judges.values() if j.get("score")]
+    lines = [
+        "# Evaluation report",
+        "",
+        f"Run evaluated: `{run_id}` ({summary.get('mode', '?')} mode, {len(results)} scored cases). "
+        "Every verdict below is computed from the case trace (`traces/<case_id>.json`) and the raw dataset.",
+        "",
+        "## How the evaluator works",
+        "",
+        "- **Evidence**: the campaign brief and case scopes were retrieved and performance was queried "
+        "(tool-call log); every cited id exists and was published by `as_of`; no tool returned a report "
+        "published after the cutoff; every metric row's outcome and secondary report is cited.",
+        "- **Reasoning**: each decision-metric row is recomputed independently from the raw reports "
+        "(latest snapshot visible at `as_of`, pooled per ad and scope) and compared field by field; "
+        "numbers in comparison findings and in the rationale must trace to the evidence pack; analyzed "
+        "comparisons must use recorded, visible arms; test cost and feasibility are recomputed; "
+        "creative timestamps must match the cited video segment.",
+        "- **Decision**: only eligible scopes and campaign ads are funded, in whole dollars, within ad, "
+        "scope and shared caps and the budget; every funded option has settled outcomes and a settled "
+        "secondary rate inside the limit; the greedy order is consistent with the objective; block and "
+        "reservation requests book complete signed amounts within the stated maximum.",
+        "- **Judge**: an LLM reads the question, the computed facts and the written plan and scores 1-5 "
+        "whether the text answers every part of the question and stays supported by the facts.",
+        "- **Verdict**: FAIL if any hard check fails (E1-E3, R1, R2 visibility, R4, D1-D5); WARN for soft "
+        "issues (uncited report, untraced number, room left unexplained, fallback text, unverifiable "
+        "creative gate, judge score <= 2); PASS otherwise.",
+        "",
+        "## Summary",
+        "",
+        "| Verdict | Cases |",
+        "|---|---|",
+        f"| PASS | {counts.get('PASS', 0)} |",
+        f"| WARN | {counts.get('WARN', 0)} |",
+        f"| FAIL | {counts.get('FAIL', 0)} |",
+        "",
+    ]
+    if scores:
+        dist = Counter(scores)
+        lines += [f"LLM judge: mean score {sum(scores) / len(scores):.2f} over {len(scores)} cases "
+                  f"(" + ", ".join(f"{k}: {dist[k]}" for k in sorted(dist)) + ").", ""]
+    if check_counts:
+        lines += ["Findings by check:", "", "| Check | Count |", "|---|---|"]
+        lines += [f"| {k} | {v} |" for k, v in sorted(check_counts.items())]
+        lines.append("")
+    if calib:
+        n = calib.get("cases", 0)
+        lines += [
+            "## Calibration on the 37 worked samples",
+            "",
+            "The same agent code was run on `sample_marketing_requests.csv` and compared with `sample_output.csv`.",
+            "",
+            "| Measure | Result |",
+            "|---|---|",
+            f"| Allocations exactly equal | {calib.get('allocation_exact', 0)}/{n} |",
+            f"| Unallocated budget equal | {calib.get('unallocated_exact', 0)}/{n} |",
+            f"| Decision-metric option set equal | {calib.get('metric_set_exact', 0)}/{n} |",
+            f"| Metric rows equal (value, status, limit check) | {calib.get('metric_rows_match', 0)}/{calib.get('metric_rows_gold', 0)} |",
+            f"| Evidence-ref recall (golden ids we also cite) | {calib.get('evidence_ref_recall')} |",
+            f"| Comparisons present exactly when the worked plan has them | {calib.get('comparisons_presence', 0)}/{n} |",
+            f"| Creative recommendations present exactly when the worked plan has them | {calib.get('creative_presence', 0)}/{n} |",
+            "",
+        ]
+    lines += ["## Verdict per case", ""]
+    for r in results:
+        j = judges.get(r["case_id"]) or {}
+        lines.append(f"### {r['case_id']}: {r['verdict']}")
+        lines.append("")
+        funded = ", ".join(r["funded"]) or "nothing funded"
+        lines.append(f"- Decision: {funded}; ${r['unallocated']:g} of ${r['budget']:g} unallocated; {r['n_options']} options evaluated.")
+        if j.get("score"):
+            extra = "; ".join((j.get("missing") or [])[:2] + (j.get("issues") or [])[:2])
+            lines.append(f"- Judge: {j['score']}/5" + (f" ({extra})" if extra else ""))
+        reasons = r["hard"] + r["soft"]
+        lines.append("- Reasons: " + ("; ".join(reasons[:6]) if reasons else "all evidence, reasoning and decision checks passed."))
+        for s in r["steps"][:3]:
+            lines.append(f"- Step: {s}")
+        lines.append("")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def resolve_run(run: str) -> str:
+    if run == "latest":
+        latest_scored = sorted(p.name for p in config.RUNS_DIR.glob("*-scored") if (p / "summary.json").exists())
+        if not latest_scored:
+            raise SystemExit("No scored run found in code/runs/")
+        return latest_scored[-1]
+    return run
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--run", default="latest", help="run id under code/runs (default: latest scored run)")
+    ap.add_argument("--no-judge", action="store_true")
+    ap.add_argument("--workers", type=int, default=6)
+    args = ap.parse_args(argv)
+
+    ds = load_dataset()
+    run_id = resolve_run(args.run)
+    run_dir = config.RUNS_DIR / run_id
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    ids = summary.get("case_ids") or list(ds.scored_ids)
+    traces = load_traces(ids)
+    missing = [c for c in ids if c not in traces]
+    results = [evaluate_case(ds, traces[c]) for c in ids if c in traces]
+
+    judges: dict = {}
+    if not args.no_judge:
+        from llm.client import LLMClient, missing_keys
+        if missing_keys(("judge",)):
+            print("judge skipped: keys/models missing for the judge provider")
+        else:
+            eval_dir = config.RUNS_DIR / f"{run_id}-eval"
+            llm = LLMClient(run_dir=eval_dir, fresh=False)
+            with ThreadPoolExecutor(max_workers=args.workers) as ex:
+                for cid, j in zip(ids, ex.map(lambda c: judge_case(llm, ds, traces[c]) if c in traces else {}, ids)):
+                    judges[cid] = j
+            for r in results:
+                j = judges.get(r["case_id"]) or {}
+                if j.get("score") is not None and j["score"] <= 2:
+                    r["soft"].append(f"J judge score {j['score']}/5")
+                    if r["verdict"] == "PASS":
+                        r["verdict"] = "WARN"
+
+    sample_traces = load_traces(list(ds.sample_ids))
+    calib = calibration(ds, sample_traces) if sample_traces else None
+    out = config.EVALUATION_DIR / "evaluation.md"
+    write_report(out, run_id, results, judges, calib, summary)
+    from evaluation.usage import write_usage_report
+    write_usage_report(run_id)
+    counts = Counter(r["verdict"] for r in results)
+    print(f"evaluated {len(results)} cases from {run_id}: {dict(counts)}; missing traces: {len(missing)}")
+    print(f"wrote {out} and {config.EVALUATION_DIR / 'usage_report.md'}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
