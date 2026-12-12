@@ -61,3 +61,25 @@ Written for the interview: each entry says what I decided, the evidence, and the
   which fill several placements up to their caps and leave the rest unallocated.
 - Booking modes for "one complete block" and "reservation" requests project outcomes as
   floor(price x outcomes / spend) from the option's own history and book the best whole block.
+
+## D6. Validator, safety net and fallbacks
+
+- Every row is checked before it is written: allocations only on fundable options, whole dollars,
+  never above an ad cap, scope cap, shared cap or the budget; `unallocated = budget - allocations`;
+  decision metrics identical to the code-computed rows; every cited id exists and was published by
+  `as_of`; analyzed comparisons use visible comparison and arm ids; proposed ones have
+  `comparison_id: null` and a decision rule; video timestamps fall inside the video.
+- If the LLM narrative fails, the bad parts are dropped and re-checked; if it still fails, the
+  deterministic template row is used. A case never fails the run.
+- `--no-llm` produces a complete, valid 500-row file from the same code path (kept as
+  `runs/baseline_output.csv`). It is the floor the LLM version has to beat.
+
+## D7. Evidence citations
+
+- Citations follow the worked samples' templates: the case (goal, budget, cutoff, limit), each
+  eligible scope with its cap, the outcome and secondary report behind every metric row (pending
+  ones say when they are due and whether that is after the decision deadline), the limits that
+  bound or block a candidate, and the deliveries of funded options. Narrative-cited records
+  (A/B tests, video segments, ads, peer deliveries) are appended and validated like the rest.
+- Retrieval steps (brief, scopes, performance, limits, A/B tests, segments, creatives) run as
+  logged tool calls, so each trace shows what the agent looked at.
