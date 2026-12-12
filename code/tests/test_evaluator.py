@@ -2,13 +2,15 @@
 import copy
 import json
 
-import config
 from data.loader import load_dataset
 from evaluation.main import evaluate_case
 
 
 def _trace(case_id="case_01"):
-    return json.loads((config.TRACES_DIR / f"{case_id}.json").read_text(encoding="utf-8"))
+    """Build the trace with the deterministic pipeline (no files or keys needed)."""
+    from agent.pipeline import RunContext, run_case
+    _row, trace = run_case(RunContext(ds=load_dataset(), run_id="test"), case_id)
+    return json.loads(json.dumps(trace, default=str))
 
 
 def test_good_sample_trace_passes():
