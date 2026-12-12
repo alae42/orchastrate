@@ -29,10 +29,11 @@ SECRET_PATTERNS = [
     re.compile(r"xai-[A-Za-z0-9]{20,}"),           # xAI keys
     # NAME_API_KEY=value with a real value. Session logs store line breaks as the two characters
     # "\n", so a backslash cannot start or be part of a value (real keys never contain one).
-    re.compile(r"(?i)(DEEPSEEK|GEMINI|GROQ|GROCK|XAI|OPENAI|ANTHROPIC)_API_KEY[ \t]*=[ \t]*[^\s\"'<\\]{8,}"),
+    # A value must also contain a digit: real keys do, prose such as "KEY= followed by" does not.
+    re.compile(r"(?i)(DEEPSEEK|GEMINI|GROQ|GROCK|XAI|OPENAI|ANTHROPIC)_API_KEY[ \t]*=[ \t]*(?=[^\s\"'<\\]{8,})[^\s\"'<\\]*\d"),
 ]
 # Made-up values typed while testing this scanner (they appear in the session logs).
-KNOWN_TEST_VALUES = ("abcd1234efgh5678",)
+KNOWN_TEST_VALUES = ("abcd1234efgh5678", "qwertyuiop" "12345678")
 EXCLUDE_DIRS = {"__pycache__", ".pytest_cache", ".venv", "node_modules", ".git"}
 EXCLUDE_FILES = {".env"}
 
