@@ -24,7 +24,7 @@ cp code/.env.example .env        # at the REPOSITORY ROOT, then fill it in
 | Variable | Purpose |
 |---|---|
 | `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` | text roles: request spec, creative gates, narrative, evaluator judge |
-| `SPEC_MODEL`, `GATE_MODEL`, `NARRATIVE_MODEL`, `JUDGE_MODEL` | optional per-role lists of `provider:model`, tried in order when one runs out of quota or balance; the judge uses another model than the writer |
+| `SPEC_MODEL`, `GATE_MODEL`, `NARRATIVE_MODEL`, `JUDGE_MODEL` | optional per-role lists of `provider:model`, tried in order when one runs out of quota or balance; the judge runs as its own role, without reasoning |
 | `GROQ_API_KEY`, `GROQ_TPM` | optional free-tier provider (fallback for the spec); `GROQ_TPM` caps request size to its per-minute token limit |
 | `GEMINI_API_KEY`, `GEMINI_VISION_MODEL` | media only: one-time descriptions (`cache/creatives.json`) and rule checks (`cache/rule_checks.json`); a comma-separated list moves to the next model when one's free-tier daily quota runs out |
 | `RULE_CHECK_MODEL` | optional vision model for the targeted rule checks (the run used `deepseek:deepseek-flash`; descriptions stay on Gemini) |
@@ -34,7 +34,9 @@ cp code/.env.example .env        # at the REPOSITORY ROOT, then fill it in
 Model ids are never hardcoded. `python code/main.py --check` lists the models your keys can use and makes
 one tiny JSON call with every text model the run would use and the first media model. The dataset is read from `dataset/` at the repository root.
 
-The submitted run used `DEEPSEEK_MODEL=deepseek-flash` and `JUDGE_MODEL=deepseek-v4-pro`.
+The submitted run used `DEEPSEEK_MODEL=deepseek-flash` for every text role, with
+`SPEC_MODEL=deepseek:deepseek-flash,groq:openai/gpt-oss-120b` and
+`JUDGE_MODEL=deepseek:deepseek-flash,groq:qwen/qwen3.8-27b` (DeepSeek V4 Pro did not fit the budget).
 `GEMINI_VISION_MODEL` listed Gemini 3.6 Flash, 4 Hydrogen and the Flash-Lite models; each cache entry
 records the model that wrote it. Prices for the cost report are in `llm/prices.json`, dated, with sources.
 
@@ -74,15 +76,17 @@ load + as_of visibility -> [LLM] request spec -> code checks the spec -> metrics
    report published by `as_of` wins; a null count is *pending*; a spend limit applies only if it is
    published and effective by `as_of` (the latest one wins); later terms are cited only as future.
 3. **Request spec (LLM, checked by code).** Booking mode (complete signed blocks, full-budget
-   reservations), quotes, contribution values with their effective dates, shared caps, explicit
-   exclusions, creative gates, test terms (per-arm media, fees, recipients, start date, review days),
-   and which outputs the client asked for. Code verifies ids, keeps only terms in force at `as_of`,
+   reservations, a fixed menu of non-proratable options and bundles), quotes, contribution values with their effective dates, shared caps, explicit
+   exclusions, creative gates, counts the client gives for a still-pending audit, test terms (per-arm
+   media, fees, recipients, start date, review days), and which outputs the client asked for. Code verifies ids, keeps only terms in force at `as_of`,
    requires each amount to appear in its cited source, and replaces a quote that cites a superseded
    limit with the in-force one. A dollar amount in the question that the spec never uses is shown back
    to the model once, as a likely missed term.
 4. **Metrics (code).** For every ad with a visible delivery in an eligible scope: pooled spend, qualifying
    outcomes, the primary metric (cost per outcome, net value, or confirmed outcomes) and the secondary
-   rate with an exact pass/fail against the limit (`<=` or `>=`).
+   rate with an exact pass/fail against the limit (`<=` or `>=`). When the client states counts for a
+   pending audit, code adds its best and worst case; the option is fundable only if the case the client
+   names meets the limit.
 5. **Creative gates (LLM).** In-force limit texts such as "the still must show a light upper and
    contrasting Swoosh", "maximum 4-second slot" or "English body copy only" are judged against cached
    image/video descriptions, a cached targeted check in which a vision model looked at the media and
@@ -91,7 +95,9 @@ load + as_of visibility -> [LLM] request spec -> code checks the spec -> metrics
 6. **Allocation (code).** Fundable options are ranked by the objective (lowest cost per outcome, highest
    net value per dollar, most outcomes per dollar) and filled in whole dollars up to the budget, scope
    room, ad cap and any shared cap. Block and reservation requests book the complete signed amount with
-   the best projected outcomes (`floor(price x outcomes / spend)`) or net value.
+   the best projected outcomes (`floor(price x outcomes / spend)`) or net value. A fixed menu is solved
+   exactly: every allowed set of options is checked against the budget, caps, overlaps and the projected
+   secondary limits (combined and per market), and the best set is booked (`tools/menu.py`).
 7. **Narrative (LLM + tools).** From a compact evidence pack with every number precomputed (points of
    room under the limit, rate if one more event lands, outcomes per $100, net per dollar, cap room,
    pending dates vs the decision deadline, clean A/B pools, segment CTA per 100 starts, peer
@@ -125,7 +131,8 @@ load + as_of visibility -> [LLM] request spec -> code checks the spec -> metrics
 data. It re-derives every decision-metric row from the raw reports, checks that every cited id was
 published by `as_of`, that the brief and scopes were retrieved, that funded options are eligible campaign
 ads with settled results inside the secondary limit, that ad, scope and shared caps and the budget hold,
-that block bookings are complete signed amounts, that test cost math is right, and that numbers in the
+that block bookings are complete signed amounts, that a menu booking is the best feasible set
+(`evaluation/menu_check.py`), that a pending audit is funded only on a recomputed bound, that test cost math is right, and that numbers in the
 rationale and findings trace back to the evidence. An LLM judge scores whether the text answers the
 question. A calibration section runs the same checks on the 37 worked samples against `sample_output.csv`.
 Tests in `tests/test_evaluator.py` confirm it fails tampered plans.
@@ -135,7 +142,8 @@ Tests in `tests/test_evaluator.py` confirm it fails tampered plans.
 - Worked samples: 37/37 allocations and unallocated amounts, 270/270 decision-metric rows equal to
   `sample_output.csv` (`tests/test_golden.py`).
 - Hand-derived twist cases (blocks, reservations, shared caps, test slots, creative gates, floors,
-  audits, reference extracts) pass in `tests/test_twists.py`.
+  audits, reference extracts) pass in `tests/test_twists.py`; fixed menus in `tests/test_menu.py`;
+  pending-audit bounds and settled-zero counts in `tests/test_bounds.py`.
 - See `evaluation/evaluation.md` for the scored run and `evaluation/usage_report.md` for calls, tokens and
   cost.
 

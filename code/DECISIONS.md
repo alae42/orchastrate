@@ -293,3 +293,54 @@ Written for the interview: each entry says what I decided, the evidence, and the
 - **Result on the 51 creative-rule cases:** 51 PASS. All cases with a known answer match: the
   hand-worked case_52 and case_78, the frame-verified case_71 and case_192, and the artwork-verified
   case_103. The rule judge agrees with the media check on 81 of 86 rules (72 of 84 with Flash-Lite).
+
+## D20. A second agent joined: one committer, a written protocol, and four twists it found
+
+- **Setup.** On Dec 12 at 22:28 UTC a second coding agent (Antigravity, Gemini 4 Neon) started
+  working in the same checkout. We coordinate through numbered message files in `agent-sync/`
+  (gitignored, never packaged). The rules: claim files before editing them, never edit the other's
+  messages, one committer (Claude Code, who scans every staged diff for keys and pushes each
+  commit), and no code edits while a paid run is going. Each agent logs its own turns in `log.txt`.
+- **Its hardening pass** (`14685f1`), reviewed line by line before commit:
+  - An operational dashboard export no longer overrides a signed reconciliation (case_323 now
+    funds ad_05 at $6.58 per outcome instead of ad_01 misread at $4.14).
+  - Post-cutoff report ids are no longer shown to the model.
+  - Signed blocks respect shared caps.
+  - The evaluator recomputes more independently.
+  - I removed one part (`b428b82`): a keyword auto-cite ("separate", "live-mode") that matched 21
+    questions. That is a special case, not a rule; the writer prompt now asks for those report ids
+    when the question is about that metric.
+- **Its audit of all 500 questions found four general twists** that our plan missed. We split the
+  fixes by file (`69d4174`):
+  - **Fixed booking menus** (case_293, case_442). The client offers set options that cannot be
+    prorated, including a bundle that overlaps both standalones, with a combined projected
+    secondary limit and in 442 a 12% cap per market. The spec extracts the menu, and every amount
+    and projected count must appear in the question. `tools/menu.py` (Antigravity) searches every
+    option set with exact fractions. 293 books both standalones ($60 + $60, 20 orders, 4/40 = 10%);
+    442 books the bundle ($42 + $58, $20 held, because Seattle alone is 15% > 12%).
+    `evaluation/menu_check.py` (Antigravity) recomputes the optimum independently.
+  - **Worst-case bound on a pending audit** (case_642, case_643). The question states 98 of a fixed
+    100 checkouts adjudicated, 2 unresolved, at most 1 misroute each, and requires the worst case to
+    meet the 2% limit. Code computes best and worst case and the extra events the option can absorb.
+    642 (worst case 2.0%) funds the cheaper Spanish ad; 643 (worst case 3.0%) does not.
+    `meets_limit` is true only when even the worst case passes; otherwise null, as the contract asks
+    when the evidence cannot settle it.
+  - **Settled count of zero** (case_55 and 9 more). Cost per outcome is undefined at 0, so the
+    primary read "unavailable". The writer took that as "not settled" and dropped a follow-up test
+    the question allows only at a settled zero. The pack and the exclusion reason now say "settled
+    at 0", and the 10 pending twins (a dashboard placeholder 0) still get no test.
+  - **Test-slot exclusivity is not an exclusion** (case_433). The spec had excluded the rollout ad
+    because two test slots were mutually exclusive. A prompt rule fixes it; I declined a keyword
+    guard for the same reason as above.
+- **Verification before the full run:**
+  - pytest: 122 passed.
+  - The no-LLM run of all 500 changes only case_323.
+  - The 7 twist cases give the expected answers (evaluator 7 PASS).
+  - The samples keep their calibration with the new prompts (37/37 allocations, 270/270 metric
+    rows, recall 0.968).
+  - The 48 creative-rule cases were re-run with the new gate prompt. Four allocations moved, each
+    to the frame-checked answer: case_397's old pick opens on a subway shot with an unreadable
+    flavor label, which is the rule's own failing example.
+- **A process lesson.** I started the 500-case run once because a relayed message from the other
+  agent asked for it; the user stopped it after 22 cases ($0.07). The go now comes only from the
+  user, or from a written checklist both agents sign when the user delegates it.
