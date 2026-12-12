@@ -164,7 +164,7 @@ def judge_gates(rc, req: dict, candidates: list[dict], tc) -> list[dict]:
                    "requirement": cand["requirement"], "compliant": "unknown", "evidence": "", "reference": "", "usage": []}
         try:
             out, usage, raw = rc.llm.chat_json("gate", messages, validator=GateOut.model_validate,
-                                               case_id=req["case_id"], max_tokens=800)
+                                               case_id=req["case_id"], max_tokens=8000)
             verdict["usage"] = usage
             for r in out.results:
                 if r.ad_id == cand["ad_id"]:

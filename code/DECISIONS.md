@@ -41,9 +41,23 @@ Written for the interview: each entry says what I decided, the evidence, and the
 ## D4. Providers and model ids
 
 - DeepSeek for all text roles (cheap, OpenAI-compatible, JSON output); Gemini (free tier) only for a
-  one-time description of the 88 images and videos, cached in `cache/creatives.json`.
-- Model ids are never hardcoded: `.env` names them and `--check` lists what the keys can use.
-  Both providers went through model renames in 2026, so hardcoded ids would have broken.
+  one-time description of the 88 images and videos, cached in `cache/creatives.json`. Gemini is
+  never used for text, and DeepSeek never sees media.
+- Model ids are never hardcoded: `.env` names them and `--check` lists what the keys can use and
+  makes one tiny call per configured model. Both providers renamed models in 2026 (for example,
+  `gemini-2.5-flash` now silently routes to another model), so hardcoded ids would have broken.
+- Chosen on 2026-12-12 after testing JSON mode and tool calls on each candidate:
+  - Agent (spec, gates, narrative): `deepseek-flash`, 0.8-1.4 s per call, the cheapest row of
+    the price table, high concurrency.
+  - Judge: `deepseek-v4-pro` (`JUDGE_MODEL`), a stronger and different model, so the judge does not
+    grade text written by its own model.
+  - Media: a list of Gemini models tried in order (D10). `gemini-3.8-flash` was the first
+    choice but returned 503/504 (overloaded) on every try; `gemini-3.6-flash`, `gemini-4-hydrogen`
+    and the Flash-Lite models answered.
+- Prices live in `llm/prices.json` (data with sources and the check date), not in code. Each call
+  is priced at its own timestamp: DeepSeek charges half outside its weekday peak windows. Thinking
+  tokens are billed as output: Gemini's OpenAI-compatible usage leaves them out of
+  `completion_tokens`, so the client takes `total_tokens - prompt_tokens`.
 
 ## D5. Allocation algorithm (greedy fill, whole dollars)
 
@@ -114,6 +128,14 @@ Written for the interview: each entry says what I decided, the evidence, and the
   duration from OpenCV. Every request reuses the cache.
 - **Why:** the same 88 creatives serve 500 requests; describing them once is ~88 calls instead of
   thousands, makes runs reproducible (frozen descriptions), and keeps the text model cheap.
+- The Gemini free tier allows only about 20 requests per day per model (the pass stopped after 18
+  files on the first model). `GEMINI_VISION_MODEL` therefore takes a comma-separated list. When a
+  model's daily quota runs out (a 429 whose quota id is per day), the client moves to the next
+  model; per-minute 429s and 5xx errors back off and retry. Each cache entry records the model
+  that wrote it, and the build is resume-safe.
+- Every call has a timeout (240 s): one call to an overloaded model hung for minutes without it.
+- The frame fallback spreads at most 80 frames over the whole video. Before, a fixed 0.5 s step
+  stopped at 40 s and missed the end of the longer videos (up to 54 s).
 
 ## D11. Narrative from a precomputed evidence pack
 
@@ -134,3 +156,25 @@ Written for the interview: each entry says what I decided, the evidence, and the
 - Calibrated on the 37 worked samples (allocations, metrics, evidence-ref recall, output presence) and
   tested against deliberately broken plans (overspend, funding a failing option, a citation published
   after the cutoff, a wrong metric value), which it must fail.
+
+## D13. Reasoning only where it pays, and token limits that leave room for it
+
+- DeepSeek Flash is a reasoning model: on the samples, reasoning was 93% of the spec step's output
+  tokens and 82% of the narrative's. Measured on the 37 worked samples (2026-12-12):
+  - Spec with reasoning: 37/37 allocations exact. Without reasoning: 35/37 (two test-budget cases
+    lost a rule). Reasoning stays on for the spec and the creative gates.
+  - Narrative without reasoning: same output presence (comparisons 37/37, creative 36/37 with the
+    revised spec prompt) at 0.12 instead of 0.44 cents per case. It is switched off there and for
+    the judge (`REASONING_OFF_ROLES=narrative,judge`; DeepSeek's `thinking: disabled` switch).
+- The first real run capped spec output at 3,000 tokens. Reasoning used it all, the answer came back
+  empty, and 23 of 37 specs failed. The deterministic safety net still produced 37/37 correct
+  allocations, which hid the failure. Fixes:
+  - The limits now leave room for reasoning (spec 12,000; narrative 16,000; gate and judge 8,000).
+  - The run summary prints spec and narrative error counts next to the fallback count.
+  - Each call logs its `finish_reason`.
+- The spec schema is lenient per item: one malformed quote, cap or test option is dropped (and the
+  sanitizer re-checks the rest against its source) instead of voiding the whole spec.
+- Spec prompt, from the worked samples: when the client asks to propose a test of a creative
+  element (opening shot, copy sentence, message), the answer carries both a proposed comparison
+  and a creative recommendation. A question that only asks whether existing creative may run,
+  travel or stay the same gets no creative recommendation.

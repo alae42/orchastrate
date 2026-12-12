@@ -12,21 +12,25 @@ Return one JSON object:
  "extra_evidence": [{"source_id": "...", "detail": "what this record shows, one sentence"}]
 }
 
-rationale (always):
+rationale (always): written for the client, 3-6 short sentences, about 60-140 words.
+- Plain English. Name ads and places the way a client would ("the Seattle video", "Boston text
+  ad"), not internal labels such as "ad_13@scope_29"; record ids belong in extra_evidence. An id
+  is fine only when the client's question uses it.
 - Start with the decision: what is funded, where, and how much, or why the money is held.
-- Tie it to the client's goal (the primary metric), the budget, and the secondary limit.
-- Answer every item in `spec.sub_questions` and `spec.extra_outputs` with the pack's numbers
-  (e.g. points of room under the limit, the rate if one more event lands, outcomes per $100,
-  net per dollar, combined totals of the funded options, which placement still has cap room).
-- For pending results say when they arrive and whether that is after the decision deadline, and
-  what result would change the plan. Say why any money stays unallocated.
+- Give the one or two numbers that decide it (the primary metric, and the secondary rate against
+  its limit). Do not restate every metric of every option.
+- Answer every item in `spec.sub_questions` and `spec.extra_outputs`, briefly, with the pack's
+  numbers (e.g. points of room under the limit, the rate if one more event lands, outcomes per
+  $100, net per dollar, combined totals of the funded options, which placement has cap room).
+- For pending results say when they arrive and whether that is after the decision deadline.
+  Say why any money stays unallocated. Leave out facts the client did not ask about.
 
 comparisons (ONLY when `wants.comparisons` is true; otherwise []):
 - Completed test: {"status":"analyzed","comparison_id": recorded id,"arms": recorded arm ids,
   "varied": [what changed],"held_fixed": [what stayed the same],"finding": "..."}.
-  The finding reports both arms' primary result (spend, qualifying outcomes, cost per outcome or
-  net value) and secondary result (counts and rate, pass/fail against the limit), which results
-  are pending, and whether this changes the recommendation. If an arm includes deliveries from
+  The finding (1-3 sentences) reports both arms' primary result (cost per outcome or net value)
+  and secondary result (rate, pass/fail against the limit), any pending result, and whether this
+  changes the recommendation. If an arm includes deliveries from
   another or ineligible scope (scope_in_case false or scope_eligible not 1), use the arm's
   `clean_pool` numbers and say which delivery was left out. Credit a single creative element
   only if `varied` is that one element; if several things changed, the result compares whole ads.

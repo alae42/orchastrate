@@ -57,7 +57,16 @@ How to fill it:
   available per arm, recipients assignable per arm per day, start date, review days after delivery).
   Terms can sit in the question or in an in-force limit reason. result_needed_by: the date the
   client needs the test result by, if stated ("can both arms report by January 31").
-- outputs: analyzed_comparison true if the client asks about a completed test/comparison/arms;
-  proposed_test true if they ask for a next test, follow-up, or what to test; creative_recommendation
-  true if they ask for a creative edit, an idea, a cut, a line of copy, or which creative element to
-  keep/change; new_creative_brief true if they ask for a new creative or a brief.
+- outputs:
+  - analyzed_comparison: true if the client asks about a completed test, comparison or its arms.
+  - proposed_test: true if they ask to propose, sketch, draft, design or price a next test,
+    experiment or follow-up, or ask for a "testable" change plus the result that would justify
+    switching.
+  - creative_recommendation: true if they ask for a NEW or CHANGED creative element: an edit, a
+    cut, an opening shot, a line or sentence of copy to write or test, a timestamp for an edit, an
+    idea borrowed from a peer. When the proposed test varies a creative element (opening shot,
+    copy sentence, message, image), set BOTH proposed_test and creative_recommendation true: the
+    recommendation states the change being tested.
+    False when they only ask whether existing creative may run, travel to another placement or
+    stay the same, or which message complies with a rule: that is answered in the rationale.
+  - new_creative_brief: true if they ask for a new creative or a brief.

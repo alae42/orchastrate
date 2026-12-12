@@ -25,7 +25,9 @@ def _read_jsonl(path: Path) -> list[dict]:
 def _cost(rec: dict) -> float:
     if "est_cost_usd" in rec and not rec.get("cache_hit"):
         return float(rec["est_cost_usd"] or 0)
-    p = config.prices_for_provider(rec.get("provider", ""))
+    if rec.get("cache_hit"):
+        return 0.0
+    p = config.prices_for(rec.get("provider", ""), rec.get("model"), rec.get("ts"))
     inp, cached, out = rec.get("input_tokens", 0), rec.get("cached_tokens", 0), rec.get("output_tokens", 0)
     return ((inp - cached) * p["input"] + cached * p.get("cached_input", p["input"]) + out * p["output"]) / 1e6
 
@@ -66,10 +68,17 @@ def write_usage_report(run_id: str) -> Path:
 
     lines = ["# Token usage and cost report", "",
              f"Run: `{run_id}` ({summary.get('mode', '?')} mode), {summary.get('cases', 0)} requests, the run that wrote the submitted `output.csv`.",
-             f"Prices (USD per 1M tokens) from the providers' official pricing pages, checked {config.PRICES_CHECKED_ON}:", ""]
-    for prov in sorted({r.get("provider") for r in agent + judge + vision if r.get("provider")} or {"deepseek", "gemini"}):
-        p = config.prices_for_provider(prov)
-        lines.append(f"- {prov}: input {p['input']}, cached input {p.get('cached_input', p['input'])}, output {p['output']}")
+             f"Prices (USD per 1M tokens, `llm/prices.json`) from the providers' official pricing pages, checked {config.PRICES_CHECKED_ON}:", ""]
+    used = sorted({(r.get("provider"), r.get("model")) for r in agent + judge + vision if r.get("provider")})
+    for prov, model in used or [("deepseek", None), ("gemini", None)]:
+        p = config.prices_for(prov, model)
+        lines.append(f"- {prov} {model or '(default)'}: input {p['input']}, cached input {p.get('cached_input', p['input'])}, "
+                     f"output {p['output']} (peak rate)" if prov == "deepseek" else
+                     f"- {prov} {model or '(default)'}: input {p['input']}, cached input {p.get('cached_input', p['input'])}, "
+                     f"output {p['output']}")
+    lines += ["", "DeepSeek bills half the peak rate outside its weekday peak windows (01:00-04:00 and 06:00-10:00 UTC);"
+              " each call is priced at the rate in force at its timestamp. Gemini calls ran on the free tier (no charge);"
+              " they are priced here at the paid rate. Thinking tokens count as output tokens."]
     lines += ["", "## Agent run (per-request roles: spec, creative gate, narrative)", ""]
     if agent:
         t, tot = _table(agent)

@@ -99,7 +99,7 @@ def extract_spec(rc, req: dict, tc, scopes: list[dict]) -> tuple[RequestSpec, di
                 {"role": "user", "content": load_prompt("spec_extract") + "\n\nINPUT:\n" +
                  json.dumps(payload, ensure_ascii=False, separators=(",", ":"), default=str)}]
     spec, usage, raw = rc.llm.chat_json("spec", messages, validator=RequestSpec.model_validate,
-                                        case_id=req["case_id"], max_tokens=3000)
+                                        case_id=req["case_id"], max_tokens=12000)
     spec, notes = sanitize_spec(rc.ds, req, spec)
     return spec, {"raw": raw, "parsed": spec.model_dump(), "sanity_notes": notes, "usage": usage,
                   "input_chars": len(messages[1]["content"])}

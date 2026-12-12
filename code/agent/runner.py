@@ -150,7 +150,8 @@ def run(args) -> int:
     (config.RUNS_DIR / "LATEST").write_text(run_id, encoding="utf-8")
 
     print(f"run {run_id}: {len(ids)} cases -> {out_path}")
-    print(f"  invalid rows: {len(invalid)}  fallbacks: {len(fallbacks)}  csv problems: {len(csv_problems)}")
+    print(f"  invalid rows: {len(invalid)}  fallbacks: {len(fallbacks)}  csv problems: {len(csv_problems)}"
+          f"  spec errors: {len(summary['spec_errors'])}  narrative errors: {len(summary['narrative_errors'])}")
     if "golden" in summary:
         g = summary["golden"]
         print(f"  samples: allocations {g['allocations_exact']}/{g['cases']}, unallocated {g['unallocated_exact']}/{g['cases']}, "

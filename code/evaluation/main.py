@@ -344,7 +344,7 @@ def judge_case(llm, ds, trace: dict) -> dict:
     messages = [{"role": "system", "content": load_prompt("_system")},
                 {"role": "user", "content": load_prompt("judge") + "\n\nINPUT:\n" + json.dumps(facts, ensure_ascii=False, default=str)}]
     try:
-        out, usage, _raw = llm.chat_json("judge", messages, case_id=trace["case_id"], max_tokens=600)
+        out, usage, _raw = llm.chat_json("judge", messages, case_id=trace["case_id"], max_tokens=8000)
         score = int(out.get("score", 0))
         return {"score": max(1, min(5, score)), "missing": out.get("missing") or [], "issues": out.get("issues") or []}
     except Exception as exc:

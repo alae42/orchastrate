@@ -84,14 +84,36 @@ def judge_provider() -> str:
     return (env("JUDGE_PROVIDER", text_provider()) or text_provider()).lower()
 
 
+def model_list(value: str | None) -> list[str]:
+    return [m.strip() for m in (value or "").split(",") if m.strip()]
+
+
+def vision_models() -> list[str]:
+    """GEMINI_VISION_MODEL may list several models, tried in order. On the free tier each model
+    has its own small daily request quota, so the one-time pass moves on when one runs out."""
+    return model_list(env("GEMINI_VISION_MODEL") or env("GEMINI_TEXT_MODEL"))
+
+
 def model_for_provider(provider: str, kind: str = "text") -> str | None:
     if provider == "deepseek":
         return env("DEEPSEEK_MODEL")
     if provider == "gemini":
+        vision = vision_models()
         if kind == "vision":
-            return env("GEMINI_VISION_MODEL") or env("GEMINI_TEXT_MODEL")
-        return env("GEMINI_TEXT_MODEL") or env("GEMINI_VISION_MODEL")
+            return vision[0] if vision else None
+        return env("GEMINI_TEXT_MODEL") or (vision[0] if vision else None)
     return env(f"{provider.upper()}_MODEL")
+
+
+def reasoning_off_roles() -> set[str]:
+    """Roles (spec, gate, narrative, judge) that call the text model with reasoning switched off.
+    Reasoning tokens are most of the output cost; keep it where careful reading pays off."""
+    return set(model_list((env("REASONING_OFF_ROLES") or "").lower()))
+
+
+def judge_model_override() -> str | None:
+    """JUDGE_MODEL lets the evaluator judge use another model than the agent (independent check)."""
+    return env("JUDGE_MODEL")
 
 
 def base_url_for_provider(provider: str) -> str | None:
@@ -113,17 +135,46 @@ def max_workers() -> int:
         return 6
 
 
-# USD per 1M tokens, used only for the cost estimate. Checked against the official
-# pricing pages on PRICES_CHECKED_ON; override with the *_PRICE_* variables in .env.
-PRICES_CHECKED_ON = "not yet checked"
-_DEFAULT_PRICES = {
-    "deepseek": {"input": 0.0, "cached_input": 0.0, "output": 0.0},
-    "gemini": {"input": 0.0, "cached_input": 0.0, "output": 0.0},
-}
+# USD per 1M tokens, used only for the cost estimate. The dated table lives in
+# llm/prices.json (data, with its sources); .env still chooses the models.
+PRICES_FILE = CODE_DIR / "llm" / "prices.json"
+_ZERO_PRICES = {"input": 0.0, "cached_input": 0.0, "output": 0.0}
 
 
-def prices_for_provider(provider: str) -> dict:
-    base = dict(_DEFAULT_PRICES.get(provider, {"input": 0.0, "cached_input": 0.0, "output": 0.0}))
+def _price_table() -> dict:
+    global _PRICE_TABLE
+    if _PRICE_TABLE is None:
+        import json
+        try:
+            _PRICE_TABLE = json.loads(PRICES_FILE.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _PRICE_TABLE = {}
+    return _PRICE_TABLE
+
+
+_PRICE_TABLE: dict | None = None
+PRICES_CHECKED_ON = _price_table().get("checked_on", "not checked")
+
+
+def _is_peak(rules: dict, ts: str) -> bool:
+    """True when the UTC timestamp falls in one of the provider's weekday peak windows."""
+    from datetime import datetime
+    try:
+        t = datetime.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S")
+    except ValueError:
+        return True
+    if t.weekday() not in rules.get("peak_weekdays", []):
+        return False
+    hm = t.strftime("%H:%M")
+    return any(start <= hm < end for start, end in rules.get("peak_utc", []))
+
+
+def prices_for(provider: str, model: str | None = None, ts: str | None = None) -> dict:
+    """Prices for one call: the model's row, else the provider default, then .env overrides,
+    then the off-peak discount when the provider has one and `ts` is outside its peak windows."""
+    table = _price_table()
+    rules = (table.get("providers") or {}).get(provider, {})
+    base = dict((table.get("models") or {}).get(model or "") or rules.get("default") or _ZERO_PRICES)
     prefix = provider.upper()
     for key, var in (("input", "INPUT"), ("cached_input", "CACHED_INPUT"), ("output", "OUTPUT")):
         raw = env(f"{prefix}_PRICE_{var}_PER_M")
@@ -132,4 +183,11 @@ def prices_for_provider(provider: str) -> dict:
                 base[key] = float(raw)
             except ValueError:
                 pass
+    factor = rules.get("offpeak_factor")
+    if factor and ts and not _is_peak(rules, ts):
+        base = {k: round(v * factor, 6) for k, v in base.items()}
     return base
+
+
+def prices_for_provider(provider: str) -> dict:
+    return prices_for(provider)

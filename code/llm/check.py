@@ -38,12 +38,28 @@ def _list_gemini() -> list[str]:
     return sorted(out)
 
 
+def _tiny_call_gemini(model: str) -> str:
+    """Same path as the media pass: the google-genai SDK, not the OpenAI-compatible endpoint."""
+    from google import genai
+    from google.genai import types
+    client = genai.Client(api_key=config.env("GEMINI_API_KEY"), http_options=types.HttpOptions(timeout=90000))
+    resp = client.models.generate_content(
+        model=model, contents='Reply with the JSON object {"ok": true} and nothing else.',
+        config=types.GenerateContentConfig(response_mime_type="application/json", temperature=0))
+    ok = json.loads(resp.text).get("ok") is True
+    um = resp.usage_metadata
+    return (f"ok={ok} tokens in={um.prompt_token_count} out={um.candidates_token_count}"
+            f" thinking={getattr(um, 'thoughts_token_count', 0) or 0}")
+
+
 def _tiny_call(provider: str, model: str) -> str:
+    if provider == "gemini":
+        return _tiny_call_gemini(model)
     from openai import OpenAI
     key = config.env(config.PROVIDER_KEY_VAR[provider])
     client = OpenAI(api_key=key, base_url=config.base_url_for_provider(provider), timeout=60.0)
     resp = client.chat.completions.create(
-        model=model, temperature=0, max_tokens=50,
+        model=model, temperature=0, max_tokens=400,  # room for reasoning tokens
         response_format={"type": "json_object"},
         messages=[{"role": "user", "content": 'Reply with the JSON object {"ok": true} and nothing else.'}])
     content = resp.choices[0].message.content
@@ -82,4 +98,13 @@ def run_check() -> int:
         except Exception as exc:
             print(f"[{provider}] tiny JSON call with {model} failed: {_safe_error(exc)}")
             status = 1
+    judge_model = config.judge_model_override()
+    if judge_model:
+        provider = config.judge_provider()
+        if config.has_key(config.PROVIDER_KEY_VAR.get(provider, "")):
+            try:
+                print(f"[judge] tiny JSON call with {judge_model}: {_tiny_call(provider, judge_model)}")
+            except Exception as exc:
+                print(f"[judge] tiny JSON call with {judge_model} failed: {_safe_error(exc)}")
+                status = 1
     return status

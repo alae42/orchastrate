@@ -24,11 +24,16 @@ cp code/.env.example .env        # at the REPOSITORY ROOT, then fill it in
 | Variable | Purpose |
 |---|---|
 | `DEEPSEEK_API_KEY`, `DEEPSEEK_MODEL` | text roles: request spec, creative gates, narrative, evaluator judge |
-| `GEMINI_API_KEY`, `GEMINI_VISION_MODEL` | one-time image/video descriptions (`cache/creatives.json`) |
+| `JUDGE_MODEL` | optional: another model for the evaluator judge, so it does not grade its own model's text |
+| `GEMINI_API_KEY`, `GEMINI_VISION_MODEL` | media only: one-time image/video descriptions (`cache/creatives.json`); a comma-separated list moves to the next model when one's free-tier daily quota runs out |
 | `LLM_TEXT_PROVIDER`, `JUDGE_PROVIDER`, `MAX_WORKERS` | optional switches |
 
 Model ids are never hardcoded. `python code/main.py --check` lists the models your keys can use and makes
-one tiny JSON call per provider. The dataset is read from `dataset/` at the repository root.
+one tiny JSON call per configured model. The dataset is read from `dataset/` at the repository root.
+
+The submitted run used `DEEPSEEK_MODEL=deepseek-flash` and `JUDGE_MODEL=deepseek-v4-pro`.
+`GEMINI_VISION_MODEL` listed Gemini 3.6 Flash, 4 Hydrogen and the Flash-Lite models; each cache entry
+records the model that wrote it. Prices for the cost report are in `llm/prices.json`, dated, with sources.
 
 ## Reproduce `output.csv` (one command)
 
@@ -131,7 +136,8 @@ Tests in `tests/test_evaluator.py` confirm it fails tampered plans.
 
 - Per request: one spec call, one narrative call (plus up to 4 tool rounds), and one gate call per gated
   placement. The vision pass ran once (88 files) and is cached. Exact tokens and cost are in
-  `evaluation/usage_report.md`.
+  `evaluation/usage_report.md`. DeepSeek Flash is a reasoning model: most output tokens are
+  reasoning, and they are billed and reported as output.
 - Allocations, unallocated amounts and decision metrics are deterministic given the spec. Text varies
   with the LLM (temperature 0 reduces but does not remove variation); spec extraction can vary on
   ambiguous wording, and the code checks above limit the impact. The creative cache is frozen in the

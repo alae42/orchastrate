@@ -77,7 +77,8 @@ class LLMClient:
 
     def model_for_role(self, role: str) -> tuple[str, str]:
         provider = config.role_provider(role)
-        model = config.model_for_provider(provider, "vision" if role.startswith("describe") else "text")
+        model = ((config.judge_model_override() if role == "judge" else None)
+                 or config.model_for_provider(provider, "vision" if role.startswith("describe") else "text"))
         if not model:
             raise LLMError(f"No model configured for provider {provider}: set {provider.upper()}_MODEL in .env")
         self._models[role] = f"{provider}:{model}"
@@ -97,8 +98,9 @@ class LLMClient:
                 fh.write(line + "\n")
 
     @staticmethod
-    def estimate_cost(provider: str, in_tok: int, cached_tok: int, out_tok: int) -> float:
-        p = config.prices_for_provider(provider)
+    def estimate_cost(provider: str, in_tok: int, cached_tok: int, out_tok: int,
+                      model: str | None = None, ts: str | None = None) -> float:
+        p = config.prices_for(provider, model, ts)
         fresh_in = max(0, in_tok - cached_tok)
         return round((fresh_in * p["input"] + cached_tok * p.get("cached_input", p["input"]) + out_tok * p["output"]) / 1e6, 8)
 
@@ -127,6 +129,9 @@ class LLMClient:
             payload["response_format"] = {"type": "json_object"}
         if tools:
             payload["tools"] = tools
+        if provider == "deepseek" and role in config.reasoning_off_roles():
+            # DeepSeek's switch for its reasoning models: answer directly, no reasoning tokens.
+            payload["extra_body"] = {"thinking": {"type": "disabled"}}
         key_src = json.dumps({"p": provider, "m": model, "v": config.PROMPT_VERSION, **payload},
                              sort_keys=True, ensure_ascii=False, default=str)
         key = hashlib.sha256(key_src.encode("utf-8")).hexdigest()
@@ -142,12 +147,20 @@ class LLMClient:
         latency = round((time.perf_counter() - t0) * 1000)
         usage = data.get("usage") or {}
         in_tok = int(usage.get("prompt_tokens") or 0)
-        out_tok = int(usage.get("completion_tokens") or 0)
+        visible_out = int(usage.get("completion_tokens") or 0)
+        # Gemini's OpenAI-compatible endpoint leaves thinking out of completion_tokens but counts it
+        # in total_tokens; thinking bills as output, so take whichever count is larger.
+        out_tok = max(visible_out, int(usage.get("total_tokens") or 0) - in_tok)
+        # DeepSeek counts reasoning inside completion_tokens and reports it separately.
+        reasoning = int((usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)
+        thinking = max(out_tok - visible_out, reasoning)
         cached = int(usage.get("prompt_cache_hit_tokens") or (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
-        record = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "case_id": case_id, "role": role,
+        ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        record = {"ts": ts, "case_id": case_id, "role": role,
                   "provider": provider, "model": model, "input_tokens": in_tok, "output_tokens": out_tok,
+                  "thinking_tokens": thinking, "finish_reason": (data.get("choices") or [{}])[0].get("finish_reason"),
                   "cached_tokens": cached, "latency_ms": latency, "cache_hit": cache_hit,
-                  "est_cost_usd": 0.0 if cache_hit else self.estimate_cost(provider, in_tok, cached, out_tok)}
+                  "est_cost_usd": 0.0 if cache_hit else self.estimate_cost(provider, in_tok, cached, out_tok, model, ts)}
         self._log(record)
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
