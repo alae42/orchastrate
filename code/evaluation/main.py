@@ -464,9 +464,13 @@ def judge_case(llm, ds, trace: dict) -> dict:
         {k: x.get(k) for k in ("segment_report_id", "window", "cta_per_100_starts", "retention_pct")}
         for x in (s.get("segments") or [])[:4]
     ]} for did, s in list((pack.get("video_segments") or {}).items())[:4]}
-    ref_dels = [{k: d.get(k) for k in ("delivery_id", "ad_id", "ad_source", "ctr_pct", "interaction_rate_pct",
-                                       "comparability") if d.get(k) is not None}
-                for d in (pack.get("referenced_deliveries") or [])[:4]]
+    ref_dels = [{
+        **{k: d.get(k) for k in ("delivery_id", "ad_id", "ad_source", "ctr_pct", "interaction_rate_pct",
+                                  "comparability") if d.get(k) is not None},
+        **({"outcome_reports": [{"event": r.get("event"), "count": r.get("count"), "status": r.get("status")}
+                                for r in (d.get("outcome_reports") or [])[:6]]}
+           if d.get("outcome_reports") else {}),
+    } for d in (pack.get("referenced_deliveries") or [])[:4]]
     pending = [p for o in (pack.get("options") or []) for p in (o.get("pending") or [])]
     facts = {
         "question": req["question"], "objective": req["objective"], "success_event": req["success_event"],
@@ -481,17 +485,35 @@ def judge_case(llm, ds, trace: dict) -> dict:
         "plan_text": {"rationale": row.get("rationale"), "comparisons": row.get("comparisons_json"),
                       "creative_recommendations": row.get("creative_recommendations_json")},
     }
-    # The numbers the writer was given (computed by code from the same records), and what the client
-    # asked for, so a pack number is not mistaken for an invention and an unrequested section is not a gap.
+    # The numbers and creative details the writer was given (computed by code from the same records),
+    # so a pack number, event count, cap/menu rule, or ad copy detail is not mistaken for an invention.
     keep = ("option", "region", "spend_usd", "qualifying_outcomes", "cost_per_outcome_usd", "outcomes_per_100_usd",
             "net_value_usd", "net_per_dollar", "secondary", "secondary_headroom", "cap_room_after_allocation_usd",
             "ad_cap", "scope_cap", "funded_usd", "fundable", "excluded_because", "outcome_count_status",
-            "secondary_bound", "block_forecast", "engagement", "event_shares_pct")
+            "secondary_bound", "block_forecast", "engagement", "event_counts", "event_shares_pct")
+    creatives_compact = []
+    for ad_id, c in list((pack.get("creatives") or {}).items())[:8]:
+        entry = {"ad_id": ad_id}
+        if c.get("cta"):
+            entry["cta"] = c["cta"]
+        if c.get("ad_copy"):
+            entry["ad_copy"] = str(c["ad_copy"])[:220]
+        media_items = c.get("media") or []
+        if media_items:
+            desc = media_items[0].get("description")
+            if isinstance(desc, str) and desc:
+                entry["media_summary"] = desc[:240]
+        creatives_compact.append(entry)
+    spec_pack = pack.get("spec") or {}
     facts["computed"] = {
-        "wants": pack.get("wants"), "asked": (pack.get("spec") or {}).get("sub_questions"),
+        "wants": pack.get("wants"), "asked": spec_pack.get("sub_questions"),
         "scopes": pack.get("scopes"), "funded_totals": pack.get("funded_totals"),
+        "constraints": pack.get("constraints") or None,
+        "allocation_steps": (pack.get("allocation") or {}).get("fill_steps") or None,
+        "creatives": creatives_compact or None,
         "options": [{k: o.get(k) for k in keep if o.get(k) not in (None, [], {})} for o in pack.get("options") or []],
     }
+    facts["computed"] = {k: v for k, v in facts["computed"].items() if v not in (None, [], {})}
     facts = {k: v for k, v in facts.items() if v not in (None, [], {}) or k in ("allocations", "options", "plan_text")}
     messages = [{"role": "system", "content": load_prompt("_system")},
                 {"role": "user", "content": load_prompt("judge") + "\n\nINPUT:\n" +

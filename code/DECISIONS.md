@@ -389,10 +389,25 @@ Written for the interview: each entry says what I decided, the evidence, and the
   never mentions. The cached re-run changed exactly those 18 rows (allocations unchanged). The
   prompt example itself was kept for this submission, because changing it would void every cached
   writer response; it should be replaced next time.
-- **The submitted run** is `20261213T000903Z-scored` (commit `8ce03cd`). It has 454 PASS, 46 WARN
-  and 0 FAIL, with a mean judge score of 4.23. `output.csv` is its output, byte for byte.
-  `usage_report.md` states how many responses came from the cache and what they cost when first
-  generated: about $2.47 in total.
+- **Excluded-quote forecasts, consistency self-check, and complete judge evidence.** A final audit of
+  the judge's 2/5 cases uncovered three more general fixes:
+  1. `tools/allocate.py`: `_allocate_blocks` now also computes `block_forecast` (projected outcomes
+     and projected net value) for excluded quoted options (e.g. negative-net reservations such as
+     case_470) without funding them, so the writer reports exact projections rather than saying inputs
+     are missing.
+  2. `agent/narrative.py`: a general consistency self-check repairs an opening sentence that names an
+     unfunded ad instead of the funded ad(s) (fixing case_643's opening sentence) or falsely claims
+     confirmed counts/forecasts are missing when present in the pack (fixing case_427, case_513).
+  3. `evaluation/main.py` and `llm/prompts/judge.md`: `computed` now also includes `event_counts`,
+     `constraints` (shared caps, quotes, menus), `allocation_steps`, compact `creatives` (copy/CTA/
+     media summary), and referenced-delivery outcome counts, closing the remaining judge blind spots
+     (such as `planning_deck_credited_outcomes` event counts).
+- **The submitted run** is `20261213T011526Z-scored` (cached re-run: 1,294 cache hits, 12 new calls,
+  $0.013 new; 0 allocation diffs vs `20261213T000903Z-scored`; 134 pytest tests pass). It has
+  **470 PASS, 30 WARN and 0 FAIL**, with a mean judge score of **4.39/5** (296 at 5/5, 134 at 4/5,
+  41 at 3/5, 29 at 2/5, 0 at 1/5). `output.csv` is its output, byte for byte. `usage_report.md`
+  states how many responses came from the cache and what they cost when first generated: about $2.47
+  in total ($0.00495 per request).
 - **Sample calibration with the final code: 36/37.** The spec prompt changed after the earlier
   37/37 sample run (the menu guard), so the samples were re-run. In case_19 the regenerated spec
   turned "the substitution review is unfinished, so the candidate's dollars are not backed" into an

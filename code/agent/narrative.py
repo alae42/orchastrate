@@ -191,6 +191,26 @@ def write_narrative(rc, req: dict, spec, options, alloc, tc, scopes: list[dict] 
                 check["bleed_repaired"] = True
         except Exception as exc:  # keep the first answer
             check["bleed_repair_error"] = type(exc).__name__
+    check["consistency_issues_before"] = _consistency_issues(obj, pack, alloc)
+    if check["consistency_issues_before"]:
+        # Self-check: opening sentence names an unfunded ad instead of the funded ad(s), or rationale
+        # claims counts/projections are missing when the INPUT pack already provides them.
+        fix = messages + [{"role": "assistant", "content": raw[:8000]},
+                          {"role": "user", "content": "Fix these factual consistency errors in your answer: "
+                           + "; ".join(check["consistency_issues_before"])
+                           + ". Keep every number grounded in the INPUT pack and return the full corrected JSON object."}]
+        try:
+            obj2, usage2, raw2 = rc.llm.chat_json("narrative", fix, validator=NarrativeOut.model_validate,
+                                                  case_id=req["case_id"], max_tokens=16000, repairs=0)
+            usage = usage + usage2
+            check["consistency_issues_after"] = _consistency_issues(obj2, pack, alloc)
+            if (len(check["consistency_issues_after"]) < len(check["consistency_issues_before"])
+                    and not _example_bleed(obj2, evidence_text)
+                    and len(_untraced_numbers(obj2, accepted)) <= len(_untraced_numbers(obj, accepted))):
+                obj, raw = obj2, raw2
+                check["consistency_repaired"] = True
+        except Exception as exc:  # keep the first answer
+            check["consistency_repair_error"] = type(exc).__name__
     narrative = finalize(rc.ds, req, spec, obj, pack, alloc)
     return narrative, {"pack_chars": len(messages[1]["content"]), "raw": raw, "parsed": obj.model_dump(),
                        "tool_calls": tool_log, "usage": usage, "wants": pack["wants"], "tests": pack.get("tests") or [],
@@ -208,6 +228,37 @@ def _example_bleed(out: NarrativeOut, evidence_text: str) -> list[str]:
     text = json.dumps(out.model_dump(), ensure_ascii=False)
     return [w for w in PROMPT_EXAMPLE_NAMES
             if re.search(rf"\b{w}\b", text) and not re.search(rf"\b{w}\b", evidence_text)]
+
+
+_MISSING_OUTCOMES_RE = re.compile(r"no outcome counts were supplied|cannot be quantified because no outcome", re.I)
+_MISSING_PROJECTION_RE = re.compile(r"not computable from the visible pack|projection inputs are missing", re.I)
+_MISSING_SEC_RE = re.compile(r"no closed [a-z -]+ cohort rows were supplied", re.I)
+
+
+def _consistency_issues(out: NarrativeOut, pack: dict, alloc) -> list[str]:
+    """Catch obvious rationale contradictions against the computed allocation or INPUT pack."""
+    issues: list[str] = []
+    rat = (out.rationale or "").strip()
+    funded_ads = sorted({a["ad_id"] for a in getattr(alloc, "allocations", [])})
+    if funded_ads and rat:
+        first_sent = re.split(r"(?<=[.!?])\s+", rat)[0]
+        mentioned = re.findall(r"\bad_\d+\b", first_sent)
+        if mentioned and not any(m in funded_ads for m in mentioned):
+            issues.append(
+                f"the opening sentence names {', '.join(mentioned)} as funded, but allocation funds {', '.join(funded_ads)}"
+            )
+    opts = pack.get("options") or []
+    comps = pack.get("comparisons") or []
+    has_outcomes = any(o.get("qualifying_outcomes") is not None for o in opts) or any(
+        a.get("pooled_outcomes") is not None for c in comps for a in c.get("arms", [])
+    )
+    if has_outcomes and _MISSING_OUTCOMES_RE.search(rat):
+        issues.append("rationale says no outcome counts were supplied, but confirmed outcome counts are present in options/comparisons")
+    if any(o.get("block_forecast") for o in opts) and _MISSING_PROJECTION_RE.search(rat):
+        issues.append("rationale says projected outcomes are not computable/missing, but block_forecast is already provided in options")
+    if any((o.get("secondary") or {}).get("status") == "confirmed" for o in opts) and _MISSING_SEC_RE.search(rat):
+        issues.append("rationale says no closed secondary cohort rows were supplied, but confirmed secondary counts/rates are present in options")
+    return issues
 
 
 def _untraced_numbers(out: NarrativeOut, accepted: set) -> list[float]:

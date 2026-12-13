@@ -144,15 +144,17 @@ Tests in `tests/test_evaluator.py` confirm it fails tampered plans.
 - Hand-derived twist cases (blocks, reservations, shared caps, test slots, creative gates, floors,
   audits, reference extracts) pass in `tests/test_twists.py`; fixed menus in `tests/test_menu.py`;
   pending-audit bounds and settled-zero counts in `tests/test_bounds.py`.
-- Submitted run `20261213T000903Z-scored` (commit `8ce03cd`): 500 rows, 0 invalid rows, 0 fallbacks.
-  The evaluator gives 454 PASS, 46 WARN (45 judge scores of 2/5, 1 gate it could not verify because
-  the ad has no media) and 0 FAIL, with a mean judge score of 4.23/5. No hard check fails in any case.
+- Submitted run `20261213T011526Z-scored`: 500 rows, 0 invalid rows, 0 fallbacks.
+  The evaluator gives 470 PASS, 30 WARN (29 judge scores of 2/5, 1 gate it could not verify because
+  the ad has no media) and 0 FAIL, with a mean judge score of 4.39/5 (296 at 5/5, 134 at 4/5). No
+  hard check fails in any case.
 - The same code on the 37 worked samples (LLM run) matches 36/37 allocations, 270/270 metric rows,
   evidence-ref recall 0.961, and comparison and creative presence 37/37. In case_19 the spec turned a
   remark about one candidate's unfinished review into a scope-wide exclusion; see DECISIONS D21.
-- The run was produced by one fresh 500-case run plus cached re-runs that changed 27 cases (9
-  creative-version gates, 18 rationales); `evaluation/usage_report.md` reports the full cost, about
-  $2.47 ($0.0049 per request). Details are in `evaluation/evaluation.md` and DECISIONS D21.
+- The run was produced by one fresh 500-case run plus cached re-runs that refined 35 cases (9
+  creative-version gates, 18 prompt-bleed rationales, 8 forecast/consistency refinements; allocations
+  unchanged after the gate fix); `evaluation/usage_report.md` reports the full cost, about $2.47
+  ($0.00495 per request). Details are in `evaluation/evaluation.md` and DECISIONS D21.
 
 ## Cost and nondeterminism
 

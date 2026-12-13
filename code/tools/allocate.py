@@ -243,6 +243,23 @@ def _allocate_blocks(req: dict, res: AllocationResult, cons: Constraints) -> Non
             score = (proj, -(opt.cost_per_outcome or INF))
         res.forecasts[opt.key] = fc
         candidates.append((score, opt, amount, source))
+    # Also compute projected counts/net value for excluded quoted options (e.g. negative-net reservations)
+    # so the narrative can quote exact projections when explaining why a quote was not booked.
+    for opt, _reason in res.excluded:
+        if opt.key in res.forecasts or opt.key not in cons.quotes:
+            continue
+        if not opt.spend or opt.outcomes is None:
+            continue
+        amount = float(cons.quotes[opt.key][0])
+        proj = projected_outcomes(opt, amount)
+        fc = {"projected_outcomes": proj, "booking_usd": _num(amount), "status": "projected",
+              "basis": f"floor({amount:g}*{opt.outcomes}/{opt.spend:g})"}
+        if use_net and opt.unit_value is not None:
+            incentive = opt.incentive or 0
+            net = proj * (opt.unit_value - incentive) - amount
+            fc["projected_net_value_usd"] = round(net, 2)
+            fc["basis"] += f"; net = {proj}*({opt.unit_value:g}-{incentive:g})-{amount:g}"
+        res.forecasts[opt.key] = fc
     candidates.sort(key=lambda c: c[0], reverse=True)
     booked = 0
     for score, opt, amount, source in candidates:
