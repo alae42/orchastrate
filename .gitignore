@@ -7,11 +7,8 @@ agent-trace/
 **/agent-trace/
 *.zip
 /output.csv
+# Submission staging
 submission-stage/
-
-# HackerRank's dataset (26 MB): re-clone from
-# https://github.com/interviewstreet/hackerrank-orchestrate-december26
-dataset/
 
 # Python
 .venv/
