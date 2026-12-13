@@ -16,17 +16,18 @@ def _r(x, nd=2):
 
 
 def funnel_counts(ds, req: dict, opt: Option) -> dict:
-    """Latest visible count per event (funnel and outcome stages), summed over the option's deliveries."""
+    """Latest visible count per event (funnel and outcome stages), summed over the option's deliveries.
+    Authoritative (non-operational) rows win for an event; operational exports are used only when
+    no authoritative row exists for that (delivery_id, event)."""
     totals: dict = {}
     for d in opt.deliveries:
-        latest: dict = {}
+        by_event: dict[str, list[dict]] = {}
         for r in ds.outcomes_by_delivery.get(d["delivery_id"], []):
-            if not V.visible(r["reported_on"], req["as_of"]):
-                continue
-            prev = latest.get(r["event"])
-            if prev is None or (r["reported_on"], id_num(r["report_id"])) > (prev["reported_on"], id_num(prev["report_id"])):
-                latest[r["event"]] = r
-        for ev, r in latest.items():
+            if V.visible(r["reported_on"], req["as_of"]):
+                by_event.setdefault(r["event"], []).append(r)
+        for ev, rows in by_event.items():
+            auth = [r for r in rows if not V.is_operational_outcome(r)]
+            r = max(auth or rows, key=lambda row: (row["reported_on"], id_num(row["report_id"])))
             if r["count"] is None:
                 totals[ev] = "pending"
             elif totals.get(ev) != "pending":

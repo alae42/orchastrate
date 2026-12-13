@@ -60,11 +60,21 @@ def operational_outcomes(ds: Dataset, delivery_id: str, event: str, as_of: str) 
     )
 
 
-def extra_secondary_reports(ds: Dataset, delivery_id: str, exclude_metric: str, as_of: str) -> list[dict]:
+def aggregate_status(statuses: list[str], valid: bool = True) -> str:
+    """Pool delivery statuses: confirmed only when every delivery is confirmed (and valid),
+    pending if any is pending, else unavailable."""
+    if statuses and all(s == CONFIRMED for s in statuses) and valid:
+        return CONFIRMED
+    if any(s == PENDING for s in statuses):
+        return PENDING
+    return UNAVAILABLE
+
+
+def extra_secondary_reports(ds: Dataset, delivery_id: str, exclude_metric: str | None, as_of: str) -> list[dict]:
     """Latest visible snapshot for every secondary metric on `delivery_id` other than `exclude_metric`."""
     by_metric: dict[str, list[dict]] = {}
     for r in ds.secondary_by_delivery.get(delivery_id, []):
-        if r["metric"] != exclude_metric and visible(r["reported_on"], as_of):
+        if (exclude_metric is None or r["metric"] != exclude_metric) and visible(r["reported_on"], as_of):
             by_metric.setdefault(r["metric"], []).append(r)
     out = []
     for metric in sorted(by_metric):
@@ -110,6 +120,25 @@ def limit_in_force(ds: Dataset, scope_id: str, ad_id: str, as_of: str) -> dict |
     if not rows:
         return None
     return max(rows, key=lambda r: (r["effective_on"], r["reported_on"], id_num(r["limit_id"])))
+
+
+def is_superseded_limit(ds: Dataset, lim: dict | None, as_of: str) -> bool:
+    """True when an effective limit has been replaced by a newer limit in force at `as_of`."""
+    if lim is None or not visible(lim["effective_on"], as_of):
+        return False
+    cur = limit_in_force(ds, lim["scope_id"], lim["ad_id"], as_of)
+    return cur is not None and cur["limit_id"] != lim["limit_id"]
+
+
+def active_limit(ds: Dataset, limit_id: str | None, as_of: str) -> dict | None:
+    """Return the limit row iff `limit_id` exists, is visible, effective, and currently in force."""
+    if not limit_id:
+        return None
+    lim = ds.limits.get(limit_id)
+    if lim is None or not visible(lim["reported_on"], as_of) or not visible(lim["effective_on"], as_of):
+        return None
+    # A visible, effective limit is itself a candidate of limit_in_force, so it is in force unless superseded.
+    return None if is_superseded_limit(ds, lim, as_of) else lim
 
 
 def future_limits(ds: Dataset, scope_id: str, ad_id: str, as_of: str) -> list[dict]:

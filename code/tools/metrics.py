@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from fractions import Fraction
+import operator as op
 
 from data import visibility as V
 from data.loader import Dataset, id_num
@@ -30,17 +31,17 @@ def limit_number(x):
     return int(f) if f.is_integer() else f
 
 
+_RATE_OPS = {">=": op.ge, ">": op.gt, "<": op.lt, "<=": op.le}
+
+
+def compare_rate(rate: Fraction, operator: str, limit: float) -> bool:
+    """Exact comparison of a percent Fraction against a numeric limit."""
+    return _RATE_OPS.get(operator, op.le)(rate, Fraction(str(limit)))
+
+
 def meets(numerator: int, denominator: int, operator: str, limit: float) -> bool:
     """Exact comparison of the rate (in percent) with the limit; no float rounding at the edge."""
-    rate = Fraction(100 * numerator, denominator)
-    lim = Fraction(str(limit))
-    if operator == ">=":
-        return rate >= lim
-    if operator == ">":
-        return rate > lim
-    if operator == "<":
-        return rate < lim
-    return rate <= lim
+    return compare_rate(Fraction(100 * numerator, denominator), operator, limit)
 
 
 @dataclass
@@ -119,12 +120,9 @@ def build_option(ds: Dataset, req: dict, scope_id: str, ad_id: str, deliveries: 
         statuses.append(st)
         if st == V.CONFIRMED:
             total += int(row["count"])
-    if statuses and all(s == V.CONFIRMED for s in statuses):
-        opt.primary_status, opt.outcomes = V.CONFIRMED, total
-    elif any(s == V.PENDING for s in statuses):
-        opt.primary_status, opt.outcomes = V.PENDING, None
-    else:
-        opt.primary_status, opt.outcomes = V.UNAVAILABLE, None
+    opt.primary_status = V.aggregate_status(statuses)
+    if opt.primary_status == V.CONFIRMED:
+        opt.outcomes = total
 
     # secondary: pooled numerator / denominator of the request's secondary metric
     statuses, num, den = [], 0, 0
@@ -135,14 +133,11 @@ def build_option(ds: Dataset, req: dict, scope_id: str, ad_id: str, deliveries: 
         if st == V.CONFIRMED:
             num += int(row["numerator"])
             den += int(row["denominator"])
-    if statuses and all(s == V.CONFIRMED for s in statuses) and den > 0:
-        opt.sec_status, opt.sec_num, opt.sec_den = V.CONFIRMED, num, den
+    opt.sec_status = V.aggregate_status(statuses, valid=den > 0)
+    if opt.sec_status == V.CONFIRMED:
+        opt.sec_num, opt.sec_den = num, den
         opt.sec_rate = round(100.0 * num / den, 2)
         opt.meets_limit = meets(num, den, req["secondary_operator"], req["secondary_limit_pct"])
-    elif any(s == V.PENDING for s in statuses):
-        opt.sec_status = V.PENDING
-    else:
-        opt.sec_status = V.UNAVAILABLE
 
     before_incentive = True
     if isinstance(unit_value, tuple):
@@ -283,9 +278,8 @@ def metric_entry(opt: Option, req: dict) -> dict:
             "meets_limit": opt.meets_limit,
         },
     }
-    if opt.sec_bound:  # a pending audit the client bounded: report the rate its rule uses, and both bounds
+    if opt.sec_bound:  # a pending audit the client bounded: keep secondary.value null for pending, report both bounds
         sb = opt.sec_bound
-        entry["secondary"]["value"] = sb["rule_rate_pct"]
         entry["secondary"]["best_case_pct"] = sb["best_rate_pct"]
         entry["secondary"]["worst_case_pct"] = sb["worst_rate_pct"]
     return entry

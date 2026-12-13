@@ -250,7 +250,13 @@ class LLMClient:
         reasoning = int((usage.get("completion_tokens_details") or {}).get("reasoning_tokens") or 0)
         thinking = max(out_tok - visible_out, reasoning)
         cached = int(usage.get("prompt_cache_hit_tokens") or (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0)
-        ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        created = data.get("created") if cache_hit else None
+        if isinstance(created, (int, float)) and created > 0:
+            ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(created))
+        elif isinstance(created, str) and created:
+            ts = created
+        else:
+            ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         choice = (data.get("choices") or [{}])[0]
         record = {"ts": ts, "case_id": case_id, "role": role,
                   "provider": provider, "model": model, "input_tokens": in_tok, "output_tokens": out_tok,

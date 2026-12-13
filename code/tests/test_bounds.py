@@ -35,7 +35,7 @@ def test_worst_case_at_the_limit_is_fundable():
     assert opt.meets_limit is True
     assert exclusion_reason(opt, OptionCaps(scope_cap=140), REQ, Constraints()) is None
     sec = metric_entry(opt, REQ)["secondary"]
-    assert sec["status"] == "pending" and sec["value"] == 2.0 and sec["meets_limit"] is True
+    assert sec["status"] == "pending" and sec["value"] is None and sec["meets_limit"] is True
     assert (sec["best_case_pct"], sec["worst_case_pct"]) == (0.0, 2.0)
 
 

@@ -11,9 +11,9 @@ import traceback
 from dataclasses import dataclass, field
 
 from agent.template import template_rationale
-from agent.validate import validate_row
+from agent.validate import comparison_errors, creative_errors, ref_visible, validate_row
 from data import visibility as V
-from data.loader import Dataset
+from data.loader import Dataset, id_num
 from tools import evidence as E
 from tools.allocate import AllocationResult, Constraints, allocate
 from tools.metrics import case_options, metric_entry
@@ -80,6 +80,9 @@ def run_case(rc: RunContext, case_id: str) -> tuple[dict, dict]:
 
     # 2. request spec (LLM) -> constraints; empty without the LLM
     spec, cons, cons_notes, unit_values, incentive = None, Constraints(), None, {}, None
+    # Stage errors (spec / constraint build failed: the row was made without the client's terms) are
+    # kept apart from the row-validation errors and reported next to them at the end.
+    stage_errors: list[str] = []
     if rc.use_llm and rc.llm is not None:
         try:
             from agent.spec import extract_spec  # noqa: WPS433 (lazy: needs LLM deps)
@@ -88,7 +91,7 @@ def run_case(rc: RunContext, case_id: str) -> tuple[dict, dict]:
             unit_values, incentive = spec_unit_values(spec, req, ds=ds)
         except Exception as exc:  # fall back to plain rules for this case and flag it for the evaluator
             trace["spec"] = {"error": f"{type(exc).__name__}: {exc}", "traceback": traceback.format_exc(limit=3)}
-            trace["validation"]["errors"].append(f"spec_error:{type(exc).__name__}")
+            stage_errors.append(f"spec_error:{type(exc).__name__}")
             spec = None
 
     # 3. metrics for every option (pooled, as_of-aware)
@@ -107,6 +110,7 @@ def run_case(rc: RunContext, case_id: str) -> tuple[dict, dict]:
             trace["gates"] = cons_notes.get("gates", [])
         except Exception as exc:
             trace["constraints"] = {"error": f"{type(exc).__name__}: {exc}"}
+            stage_errors.append(f"constraints_error:{type(exc).__name__}")
             cons, cons_notes = Constraints(), None
 
     # 4. allocation (code)
@@ -146,7 +150,10 @@ def run_case(rc: RunContext, case_id: str) -> tuple[dict, dict]:
         trace["validation"]["fallback_reason"] = "narrative unavailable"
     if rc.llm is not None and hasattr(rc.llm, "models_used"):
         trace["models"] = rc.llm.models_used()
-    trace["validation"]["errors"] = errors
+    stage_errors = [e for e in stage_errors if e not in errors]
+    trace["validation"]["stage_errors"] = stage_errors
+    trace["validation"]["row_errors"] = errors
+    trace["validation"]["errors"] = stage_errors + errors
     trace["row"] = row
     trace["usage"] = _usage_total(trace)
     trace["elapsed_s"] = round(time.perf_counter() - t0, 3)
@@ -158,7 +165,6 @@ def spec_unit_values(spec, req: dict, ds: Dataset | None = None) -> tuple[dict, 
     Returns ({ad_id or None: (value_usd, before_incentive)}, incentive_usd)."""
     if spec is None:
         return {}, None
-    from data.loader import id_num
     values: dict = {}
     for uv in getattr(spec, "unit_values", None) or []:
         eff = uv.effective_on
@@ -189,43 +195,22 @@ def video_durations(rc: RunContext, req: dict) -> dict:
     return out
 
 
-def _timestamp_ok(cr: dict, video_durations: dict | None) -> bool:
-    from agent.validate import _TS_WINDOW, stamp_seconds
-    ad = cr.get("ad_variant_id")
-    ref = cr.get("reference") or ""
-    if not video_durations or ad not in video_durations or not _TS_WINDOW.match(ref):
-        return True
-    dur = video_durations[ad]
-    return not dur or all(sec <= dur + 0.5 for sec in stamp_seconds(ref))
-
-
 def _drop_bad_parts(ds, req, narrative: dict, errors: list[str], video_durations: dict | None = None) -> dict:
     """Keep narrative parts that validate; drop the rest (the template fills the rationale)."""
-    from agent.validate import ref_visible
     nar = dict(narrative)
     nar["extra_evidence"] = [e for e in nar.get("extra_evidence") or [] if not ref_visible(ds, req, e.get("source_id"))]
     if any(e.startswith("comparison") or "comparison" in e for e in errors):
         nar["comparisons"] = [c for c in nar.get("comparisons") or [] if _comparison_ok(ds, req, c)]
     if any(e.startswith("creative") or "timestamp" in e for e in errors):
         nar["creative_recommendations"] = [c for c in nar.get("creative_recommendations") or []
-                                           if (c.get("ad_variant_id") is None or c.get("ad_variant_id") in ds.ads)
-                                           and (c.get("element") or "").strip() and (c.get("proposed_change") or "").strip()
-                                           and not (c.get("source_id") and ref_visible(ds, req, c["source_id"]))
-                                           and _timestamp_ok(c, video_durations)]
+                                           if not creative_errors(ds, req, c, video_durations)]
     if any("rationale" in e for e in errors):
         nar["rationale"] = None
     return nar
 
 
 def _comparison_ok(ds, req, c: dict) -> bool:
-    if c.get("status") == "proposed":
-        return c.get("comparison_id") is None and bool((c.get("decision_rule") or "").strip())
-    if c.get("status") == "analyzed":
-        rows = V.visible_ab_rows(ds, c.get("comparison_id"), req["as_of"]) if c.get("comparison_id") else []
-        arm_ids = {r["arm_id"] for r in rows}
-        arms = c.get("arms") or []
-        return bool(rows) and bool(arms) and all(a in arm_ids for a in arms) and bool((c.get("finding") or "").strip())
-    return False
+    return not comparison_errors(ds, req, c)
 
 
 def _option_summary(o, alloc: AllocationResult) -> dict:
@@ -241,16 +226,13 @@ def _option_summary(o, alloc: AllocationResult) -> dict:
 
 
 def _usage_total(trace: dict) -> dict:
-    calls = in_tok = out_tok = 0
-    for part in ("spec", "narrative"):
-        u = (trace.get(part) or {}).get("usage") if isinstance(trace.get(part), dict) else None
-        for item in u or []:
-            calls += 1
-            in_tok += item.get("input_tokens", 0)
-            out_tok += item.get("output_tokens", 0)
-    for g in trace.get("gates") or []:
-        for item in (g.get("usage") or []):
-            calls += 1
-            in_tok += item.get("input_tokens", 0)
-            out_tok += item.get("output_tokens", 0)
-    return {"calls": calls, "in_tokens": in_tok, "out_tokens": out_tok}
+    lists = [
+        (trace.get(part) or {}).get("usage") if isinstance(trace.get(part), dict) else None
+        for part in ("spec", "narrative")
+    ] + [g.get("usage") for g in trace.get("gates") or []]
+    items = [item for u in lists for item in (u or [])]
+    return {
+        "calls": len(items),
+        "in_tokens": sum(item.get("input_tokens", 0) for item in items),
+        "out_tokens": sum(item.get("output_tokens", 0) for item in items),
+    }

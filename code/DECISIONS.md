@@ -40,9 +40,10 @@ Written for the interview: each entry says what I decided, the evidence, and the
 
 ## D4. Providers and model ids
 
-- DeepSeek for all text roles (cheap, OpenAI-compatible, JSON output); Gemini (free tier) only for a
-  one-time description of the 88 images and videos, cached in `cache/creatives.json`. Gemini is
-  never used for text, and DeepSeek never sees media.
+- DeepSeek for all text roles (cheap, OpenAI-compatible, JSON output) and targeted visual
+  rule-check crops (`RULE_CHECK_MODEL=deepseek:deepseek-flash`, D19); Gemini (free tier) for the
+  one-time description of the 88 images and videos (`cache/creatives.json`). Gemini is never used
+  for text.
 - Model ids are never hardcoded: `.env` names them and `--check` lists what the keys can use and
   makes one tiny call per configured model. Both providers renamed models in 2026 (for example,
   `gemini-2.5-flash` now silently routes to another model), so hardcoded ids would have broken.
@@ -54,9 +55,10 @@ Written for the interview: each entry says what I decided, the evidence, and the
     Using the same model family for writer and judge is a known limitation; the judge is therefore
     paired with independent deterministic checks (`E1-E3`, `R1-R4`, `D1-D6`, `menu_check`, and the
     trace-free 28-case `twist_benchmark.py`).
-  - Media: a list of Gemini models tried in order (D10). `gemini-3.8-flash` was the first
-    choice but returned 503/504 (overloaded) on every try; `gemini-3.6-flash`, `gemini-4-hydrogen`
-    and the Flash-Lite models answered.
+  - Media: a list of Gemini models tried in order (D10). `gemini-3.8-flash` answered 8 calls (6
+    `describe_image`, 2 `rule_check`) before hitting 503/504 or daily limits; `gemini-3.6-flash`,
+    `gemini-4-hydrogen` and the Flash-Lite models answered the rest (with `RULE_CHECK_MODEL`
+    later moving targeted rule checks to `deepseek:deepseek-flash`, D19).
 - Prices live in `llm/prices.json` (data with sources and the check date), not in code. Each call
   is priced at its own timestamp: DeepSeek charges half outside its weekday peak windows. Thinking
   tokens are billed as output: Gemini's OpenAI-compatible usage leaves them out of
@@ -66,7 +68,7 @@ Written for the interview: each entry says what I decided, the evidence, and the
 
 - **Fundable** = campaign ad (not a peer), eligible scope, primary result confirmed with at least one
   outcome, secondary rate confirmed and inside the limit, positive net value for net-value requests,
-  more than $1 of room under its caps, and not excluded by a request rule.
+  more than or equal to $1 (at least $1) of room under its caps, and not excluded by a request rule.
 - **Rank** by the client's objective: lowest spend per outcome (cost_per_outcome), highest net value
   per dollar (net_value), most outcomes per dollar (max_confirmed_outcomes). Ties: more outcomes,
   then lower ad id, then lower scope id. Ranking uses unrounded ratios.
@@ -137,6 +139,8 @@ Written for the interview: each entry says what I decided, the evidence, and the
   model; per-minute 429s and 5xx errors back off and retry. Each cache entry records the model
   that wrote it, and the build is resume-safe.
 - Every call has a timeout (240 s): one call to an overloaded model hung for minutes without it.
+- 47 of the 88 `cache/creatives.json` entries were later upgraded in a targeted media-audit pass
+  with stronger vision models so subtle layout/copy details are accurate.
 - The frame fallback spreads at most 80 frames over the whole video. Before, a fixed 0.5 s step
   stopped at 40 s and missed the end of the longer videos (up to 54 s).
 
@@ -172,7 +176,7 @@ Written for the interview: each entry says what I decided, the evidence, and the
 - The first real run capped spec output at 3,000 tokens. Reasoning used it all, the answer came back
   empty, and 23 of 37 specs failed. The deterministic safety net still produced 37/37 correct
   allocations, which hid the failure. Fixes:
-  - The limits now leave room for reasoning (spec 12,000; narrative 16,000; gate and judge 8,000).
+  - The limits now leave room for reasoning (spec 32,000 after D18 bumped it from 12,000; narrative 16,000; gate and judge 8,000).
   - The run summary prints spec and narrative error counts next to the fallback count.
   - Each call logs its `finish_reason`.
 - The spec schema is lenient per item: one malformed quote, cap or test option is dropped (and the
@@ -201,19 +205,21 @@ Written for the interview: each entry says what I decided, the evidence, and the
   - funnel shares ("54.05% of order starts reached delivery").
   Both are now computed in code (`points_over_limit`, `points_below_floor`, `event_shares_pct`).
 
-## D15. Targeted media checks for the creative rules (Gemini, once, cached)
+## D15. Targeted media checks for the creative rules (once, cached)
 
 - The generic description of each file is written without knowing the rules, and 50 of the 88
-  were written by Flash-Lite because the free-tier quotas forced it. A rule such as "must visibly
+  were initially written by Flash-Lite because the free-tier quotas forced it (47/88 were later
+  upgraded in a targeted media-audit pass, D10). A rule such as "must visibly
   show a light upper and a contrasting Swoosh" is answered better by a model that looks at the
   media and is asked that exact question.
 - `creative_cache/rule_checks.py` collects every in-force limit whose reason states a creative
   requirement (the same candidates the gates use): 94 checks over 48 ads in 51 requests, 40 of
-  them limited to the part of the video that played. It asks Gemini once per ad and caches the
+  them limited to the part of the video that played. It asks a vision model (Gemini initially,
+  later DeepSeek vision via `RULE_CHECK_MODEL`, D19) once per ad and caches the
   answers in `cache/rule_checks.json`.
 - The gate judge (DeepSeek, with reasoning) receives this `visual_check` next to the description
   and follows a clear true/false unless a specific detail in the description contradicts it.
-  Gemini stays media-only; the text model never sees pixels.
+  The generic descriptions stay on Gemini; the text gate judge never sees pixels.
 
 ## D16. Each role lists fallback models; the free tiers were measured, not assumed
 
@@ -287,8 +293,10 @@ Written for the interview: each entry says what I decided, the evidence, and the
 - **Checker.** Flash-Lite, the only Gemini model with free quota left that day, still misjudged
   subtle video rules (a forward-facing runner called a side profile). With the user's approval,
   `RULE_CHECK_MODEL=deepseek:deepseek-flash` sends the 48 rule-check calls (images and window
-  frames, about 89k input tokens) to DeepSeek's vision model with reasoning on, for $0.037. All
-  other media work stays on Gemini. `llm/media_openai.py` has the same `ask_media` interface as the
+  frames, about 89k input tokens) to DeepSeek's vision model with reasoning on: $0.0370 for v1
+  (48 calls) and $0.0240 for v2 (48 calls), alongside the earlier 81 abandoned Gemini rule-check
+  calls ($0.1491) — 177 rule-check calls total logged in `cache/vision_calls.jsonl`. All generic
+  descriptions stay on Gemini. `llm/media_openai.py` has the same `ask_media` interface as the
   Gemini client, and a cached check made by another checker is redone, so all 92 come from one model.
 - **The checker sees the whole ad.** Copy, CTA button and headline are given next to the media
   (`RULE_CHECK_VERSION = 2`). Before, a rule needing "Request a demo" failed an ad whose button
@@ -412,7 +420,7 @@ Written for the interview: each entry says what I decided, the evidence, and the
      in `_consistency_issues`, eliminating inverted deck-credit ratios (e.g. case_463, 552, 585).
   2. `evaluation/twist_benchmark.py` and `evaluation/main.py`: added a trace-free, 28-case
      hand-verified twist benchmark across 14 twist families reported directly in `evaluation.md`
-     (28/28 on the submitted LLM run; `--no-llm` fails 18/28, verified by pytest) so evaluator
+     (28/28 on the submitted LLM run; `--no-llm` fails 16/28 and matches 12/28, verified by pytest) so evaluator
      verification does not rely solely on `trace['spec']`.
   3. `evaluation/usage.py`: every cost table now displays full generation cost (including cached
      `--fresh` responses), so role rows, agent totals ($2.4626), per-request cost ($0.00493), and
@@ -421,12 +429,42 @@ Written for the interview: each entry says what I decided, the evidence, and the
      now surface as evaluator WARNs instead of passing silently; `package_submission.py code` refuses
      to ship if fewer than 500 traces are present; and an accidental 0-byte
      `dataset/campaign_evidence.sqlite` was removed.
-- **The submitted run** is `20261213T020511Z-scored` (cached re-run: 1,268 cache hits, 37 new calls,
-  $0.0286 new; 0 allocation diffs vs `20261213T000903Z-scored`; 137 pytest tests pass). It has
-  **471 PASS, 29 WARN and 0 FAIL**, mean judge score **4.38/5** (297 at 5/5, 126 at 4/5, 49 at 3/5,
-  28 at 2/5, 0 at 1/5), and **28/28** on the independent twist benchmark. `output.csv` is its output,
-  byte for byte. `usage_report.md` reports full generation cost in every table ($2.4626 for the
-  agent run, $0.00493 per request).
+- **Earlier baseline run (`20261213T020511Z-scored`):** cached re-run (1,268 cache hits, 37 new calls,
+  $0.0286 new; 137 pytest tests pass) with 471 PASS, 29 WARN, 0 FAIL and mean judge 4.38/5.
+- **Final hardened submission run (`20261213T082550Z-scored`):**
+  1. **Evaluator hardening & simplification pass:** unified `evaluation/menu_check.unit_economics`
+     with `evaluation/main.py` so R1 and D5 agree identically; tightened R1 (`qualifying_outcomes` /
+     pending secondary `value: null`), R2 (`requested_test_kind` over spec `sub_questions`: 9
+     unconditional omissions FAIL, unasked `case_134` PASS, conditional `case_210` WARN), R4
+     (multi-error test-cost checks), and D1/D2/D3 (`amt >= 1`, `un >= 0`, aggregated per-`(ad, scope)`
+     ad cap); surfaced stage/validation errors and missing traces cleanly as WARN; externalized
+     benchmark data to `evaluation/twist_benchmark_cases.json`; and added offline `evaluation/ablation.py`
+     (no-LLM mechanism breakdown, guardrail counts, 4,000-cell `output.csv` ↔ traces parity, and
+     rationale length stats) plus 1-page `ARCHITECTURE.md` and clean flat-`code.zip` / repo-checkout
+     auto-detection in `config.py` + `main.py --replay-traces` / `--explain` + `package_submission.py verify`.
+  2. **Targeted pipeline, schema & consistency repairs (`case_75, 89, 164, 182, 323, 446, 459, 513, 546, 584, 598, 642, 643`, 9 missing `proposed` tests, image-as-video phrasing):**
+     coerced partial `TestOption` fields (`case_598`), stripped bogus `needed_per_arm` (`case_182, 446`)
+     and flat-fee `per_arm_affordable_usd` (`case_459`), resolved null-`ad_id` `SecondaryBound`
+     (`case_643`) while keeping pending `value: null` (`case_642`), surfaced visible `ab-test_642`/`643`,
+     dropped positive-cap `ad_id=None` creative exclusions from `sanitize_spec` so creative gates
+     decide (`case_513`), stripped contradicting `visual_check` when `compliant=="true"` (`case_75`),
+     kept `funnel_counts` operational fallback only when no authoritative row exists (`case_164, 323`),
+     kept `(Experiment deliveries: ...)` clean on ineligible refills, and repaired R2 omissions, deck
+     omissions (`case_546, 584`), exhausted-scope cap-room claims, and `case_89` without invalidating
+     untouched cache entries ($0.07772 live agent spend across `082202Z`+`082550Z`, $0.02386 delta judge).
+  3. **Rationale conciseness vs. sub-question recall tradeoff:** offline comparison in `ablation.py`
+     shows median rationale length of 161 words vs. 30 words in `dataset/sample_output.csv`. Rather
+     than editing `prompts/write_plan.md` (which would invalidate all 500 cached calls and exceed the
+     remaining balance), we preserved prompts/cache and documented both the tradeoff and concise-repair
+     guidance on retried cases.
+  4. **Final verified numbers (`20261213T082550Z-scored`):** 500 rows, 0 invalid rows, 0 fallbacks,
+     0 spec/narrative/csv errors; **471 PASS, 29 WARN, 0 FAIL** (`case_210` R2 conditional WARN,
+     `case_236` `unknown` creative gate WARN, 27 judge `2/5` WARNs); mean judge score **4.41/5**
+     (303 at 5/5, 127 at 4/5, 43 at 3/5, 27 at 2/5, 0 at 1/5); **28/28** independent twist benchmark;
+     **4,000/4,000** `output.csv` ↔ traces parity; **169/169** pytest tests pass. `usage_report.md`
+     reports **$2.5213** full agent cost ($0.00504/request; **$3.4366** overall including one-time media
+     passes and the evaluator judge; $0.0016 incremental live spend on the final 2-case delta). `output.csv`
+     matches this run byte for byte.
 - **Sample calibration with the final code: 36/37.** The spec prompt changed after the earlier
   37/37 sample run (the menu guard), so the samples were re-run. In case_19 the regenerated spec
   turned "the substitution review is unfinished, so the candidate's dollars are not backed" into an

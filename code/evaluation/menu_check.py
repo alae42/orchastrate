@@ -9,6 +9,7 @@ from collections import defaultdict
 from fractions import Fraction
 
 from data import visibility as V
+from data.loader import id_num
 
 
 def _frac(x: float | int) -> Fraction:
@@ -29,34 +30,41 @@ def _passes_rate(events: float, base: float, op: str, limit_pct: float) -> bool:
     return rate <= lim
 
 
-def _unit_economics(req: dict, trace: dict, ad_id: str) -> tuple[float | None, float]:
-    """Independent unit value and incentive lookup for net_value menu requests."""
-    req_uv = req.get("outcome_value_usd")
+def unit_economics(ds, req: dict, trace: dict, ad_id: str) -> tuple[float | None, float]:
+    """(value per qualifying outcome, incentive per outcome) for one ad: the evaluator's single lookup,
+    used by the net-value checks in main.py (R1, D4) and by the menu check (D5).
+
+    Same contract as the pipeline (tools/metrics.build_option), recomputed from the request and the
+    trace's spec:
+    - value: the request's outcome_value_usd; otherwise the spec's unit value in force at as_of. An
+      ad-specific value beats a general one; then the latest effective_on, then the latest
+      limit-reported_on and limit id when the value comes from a limit row; a full tie keeps the last.
+    - incentive: the request's incentive_cost_usd; otherwise the spec's incentive_per_outcome_usd;
+      otherwise 0. It is 0 when the spec's value is already net of the incentive (before_incentive false).
+    """
+    spec = (trace.get("spec") or {}).get("parsed") or {}
     req_inc = req.get("incentive_cost_usd")
-    spec = ((trace.get("spec") or {}).get("parsed") or {})
-    if req_uv is not None:
-        inc = float(req_inc) if req_inc is not None else float(spec.get("incentive_per_outcome_usd") or 0.0)
-        return float(req_uv), inc
-    as_of = req["as_of"]
-    best_uv = None
-    best_eff = ""
-    before_inc = True
+    spec_inc = spec.get("incentive_per_outcome_usd")
+    inc = float(req_inc) if req_inc is not None else float(spec_inc) if spec_inc is not None else 0.0
+    if req.get("outcome_value_usd") is not None:
+        return float(req["outcome_value_usd"]), inc
+    best_rank = best_val = None
+    best_before = True
     for uv in spec.get("unit_values") or []:
+        uv_ad = uv.get("ad_id") or None
+        if uv_ad not in (None, ad_id):
+            continue
         eff = uv.get("effective_on") or ""
-        if eff and eff > as_of:
+        if eff and eff > req["as_of"]:
             continue
-        if uv.get("ad_id") not in (ad_id, None):
-            continue
-        if best_uv is None or (uv.get("ad_id") == ad_id and best_uv[1] is None) or eff >= best_eff:
-            best_uv = (float(uv["value_usd"]), uv.get("ad_id"))
-            best_eff = eff
-            before_inc = bool(uv.get("before_incentive", True))
-    if best_uv is None:
-        return None, 0.0
-    if not before_inc:
-        return best_uv[0], 0.0
-    inc = float(req_inc) if req_inc is not None else float(spec.get("incentive_per_outcome_usd") or 0.0)
-    return best_uv[0], inc
+        src = uv.get("source") or ""
+        lim = ds.limits.get(src) if src.startswith("ad-limit_") else None
+        rank = (uv_ad == ad_id, eff, (lim or {}).get("reported_on") or "", id_num(src) if lim else -1)
+        if best_rank is None or rank >= best_rank:
+            best_rank, best_val, best_before = rank, uv.get("value_usd"), bool(uv.get("before_incentive", True))
+    if best_val is None:
+        return None, inc
+    return float(best_val), (inc if best_before else 0.0)
 
 
 def _normalize_row_allocs(row: dict) -> dict[tuple[str, str], float]:
@@ -229,7 +237,7 @@ def check_menu(ds, req: dict, trace: dict, row: dict) -> list[str]:
                         per_scope_sec[k[1]][0] += p["events"] * c
                         per_scope_sec[k[1]][1] += p["base"] * c
                     if objective == "net_value":
-                        uv, inc = _unit_economics(req, trace, k[0])
+                        uv, inc = unit_economics(ds, req, trace, k[0])
                         if uv is None:
                             return
                         net_val += _frac(outc) * (_frac(uv) - _frac(inc))

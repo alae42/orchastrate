@@ -94,8 +94,9 @@ def test_nollm_baseline_fails_independent_twist_benchmark():
     traces = {cid: run_case(rc, cid)[1] for cid in TWIST_BENCHMARK}
     bench = evaluate_twist_benchmark(traces)
     assert bench["total"] == len(TWIST_BENCHMARK)
-    # Deterministic --no-llm ignores request-specific rules and must fail a majority of twist cases.
-    assert bench["matched"] < bench["total"] - 10
+    # Deterministic --no-llm ignores request-specific rules and fails 16/28 twist cases (12/28 match).
+    assert bench["matched"] == 12
+    assert bench["total"] - bench["matched"] == 16
 
 
 def test_evaluator_warns_on_spec_error():

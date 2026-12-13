@@ -9,6 +9,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import replace
+from pathlib import Path
 
 import config
 from agent.output import check_csv, write_csv
@@ -81,6 +82,159 @@ def golden_report(ds, rows: dict) -> dict:
             "allocation_mismatches": mismatches}
 
 
+def relative_output(path) -> str:
+    """The output path as recorded in summary.json: relative to the repository root, never an
+    absolute local path (summary.json ships inside code.zip)."""
+    p = Path(path)
+    try:  # REPO_ROOT is CODE_DIR or its parent, so it also covers paths under code/
+        return p.resolve().relative_to(Path(config.REPO_ROOT).resolve()).as_posix()
+    except ValueError:
+        return p.name
+
+
+def write_manifest(run_dir, summary: dict, ds) -> None:
+    """Write a lightweight reproducibility manifest.json inside the run directory."""
+    import hashlib
+    import platform
+    import subprocess
+    git_head = None
+    try:
+        res = subprocess.run(
+            ["git", "-C", str(config.REPO_ROOT), "rev-parse", "--short", "HEAD"],
+            capture_output=True, text=True, timeout=3, check=False,
+        )
+        if res.returncode == 0:
+            git_head = res.stdout.strip() or None
+    except OSError:
+        pass
+    out_file = config.REPO_ROOT / summary["output"] if summary.get("output") else None
+    out_sha = None
+    if out_file and out_file.is_file():
+        out_sha = hashlib.sha256(out_file.read_bytes()).hexdigest()[:16]
+    manifest = {
+        "run_id": summary["run_id"],
+        "mode": summary["mode"],
+        "cases": summary["cases"],
+        "created_utc": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "python": platform.python_version(),
+        "git_head": git_head,
+        "output": summary.get("output"),
+        "output_sha256_16": out_sha,
+        "dataset_files": sorted(p.name for p in ds.root.iterdir() if p.is_file()),
+        "creative_cache_entries": len(load_creative_cache()),
+    }
+    (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+
+
+def explain_case(case_id: str) -> int:
+    """Print a compact 1-screen audit card for one case from its saved trace."""
+    tpath = config.TRACES_DIR / f"{case_id}.json"
+    if not tpath.exists():
+        print(f"No trace found for {case_id} at {tpath}", file=sys.stderr)
+        return 2
+    t = json.loads(tpath.read_text(encoding="utf-8"))
+    req = t.get("request") or {}
+    row = t.get("row") or {}
+    allocs = row.get("allocations_json") or []
+    print(f"=== {case_id} ({req.get('campaign_id')}, as_of={t.get('as_of')}, deadline={t.get('decision_deadline')}) ===")
+    print(f"Objective: {req.get('objective')} | Secondary: {req.get('secondary_metric')} {req.get('secondary_operator')} {req.get('secondary_limit_pct')}% | Budget: ${req.get('budget_usd')}")
+    q = " ".join(str(req.get("question") or "").split())
+    print(f"Question:  {q[:220]}{'...' if len(q) > 220 else ''}")
+    print("Options:")
+    for o in t.get("options") or []:
+        sec = o.get("secondary") or {}
+        print(f"  - {o['option']}: spend=${o['spend_usd']}, out={o['outcomes']}, p={o['primary_value']} ({o['primary_status']}), "
+              f"sec={sec.get('rate')}% ({sec.get('status')}), funded=${o['funded_usd']}")
+    if t.get("gates"):
+        print("Gates:     " + "; ".join(f"{g['ad_id']}@{g['scope_id']}={g['compliant']} ({g['source']})" for g in t["gates"]))
+    print("Allocated: " + (", ".join(f"{a['ad_variant_id']}@{a['scope']['scope_id']}=${a['allocation_usd']}" for a in allocs) or "$0")
+          + f" | Unallocated: ${row.get('unallocated_budget_usd')}")
+    print(f"Comps: {len(row.get('comparisons_json') or [])} | Creatives: {len(row.get('creative_recommendations_json') or [])} "
+          f"| Refs: {len(row.get('evidence_refs_json') or [])} | Validation errors: {len((t.get('validation') or {}).get('errors') or [])}")
+    rat = " ".join(str(row.get("rationale") or "").split())
+    print(f"Rationale: {rat[:280]}{'...' if len(rat) > 280 else ''}")
+    return 0
+
+
+def replay_traces(args) -> int:
+    """Zero-API deterministic replay from saved traces/*.json through metrics/allocate/validate -> CSV."""
+    from agent.pipeline import assemble_row, spec_unit_values, video_durations
+    from agent.schemas import RequestSpec
+    from agent.spec import sanitize_spec, spec_to_constraints
+    from agent.validate import validate_row
+    from tools.allocate import Constraints, allocate
+    from tools.metrics import apply_secondary_bounds, case_options
+    from tools.registry import ToolContext
+
+    ds = load_dataset()
+    ids = select_cases(ds, args)
+    if not ids:
+        print("No matching cases.", file=sys.stderr)
+        return 2
+    run_id = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ") + f"-replay-{args.cases}"
+    run_dir = config.RUNS_DIR / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    rc = RunContext(ds=ds, run_id=run_id, use_llm=False, creative_cache=load_creative_cache(), llm=None)
+
+    replayed, mismatches, invalid = [], [], []
+    for cid in ids:
+        tpath = config.TRACES_DIR / f"{cid}.json"
+        if not tpath.exists():
+            print(f"Missing trace: {tpath}", file=sys.stderr)
+            return 2
+        t = json.loads(tpath.read_text(encoding="utf-8"))
+        req = ds.requests[cid]
+        tc = ToolContext(ds, req, rc.creative_cache)
+        parsed = (t.get("spec") or {}).get("parsed")
+        spec, cons = None, Constraints()
+        unit_values, incentive = {}, None
+        if parsed:
+            spec, _ = sanitize_spec(ds, req, RequestSpec.model_validate(parsed))
+            unit_values, incentive = spec_unit_values(spec, req, ds=ds)
+        options = case_options(ds, req, unit_values, incentive)
+        if spec is not None and spec.secondary_bounds:
+            apply_secondary_bounds(options, spec.secondary_bounds, req)
+        if spec is not None:
+            cons, _ = spec_to_constraints(rc, req, spec, options, tc)
+            # Re-apply saved gate verdicts from the trace so replay uses 0 LLM calls.
+            cons.extra_caps.clear()
+            for g in t.get("gates") or []:
+                key = (g["ad_id"], g["scope_id"])
+                if g["compliant"] == "false":
+                    cons.extra_caps[key] = (0.0, f"{g['source']} placement rule not met")
+                elif g["compliant"] != "true":
+                    cons.extra_caps[key] = (0.0, f"{g['source']} placement rule could not be verified")
+        alloc = allocate(ds, req, options, cons)
+        old_row = t.get("row") or {}
+        nar = {
+            "rationale": old_row.get("rationale"),
+            "comparisons": old_row.get("comparisons_json") or [],
+            "creative_recommendations": old_row.get("creative_recommendations_json") or [],
+            "extra_evidence": [e for e in (old_row.get("evidence_refs_json") or []) if e.get("source_id")],
+        }
+        row = assemble_row(ds, req, options, alloc, nar)
+        errs = validate_row(ds, req, row, options, alloc, video_durations(rc, req), cons=cons)
+        if errs:
+            invalid.append((cid, errs))
+        if (row["allocations_json"] != old_row.get("allocations_json")
+                or abs(float(row["unallocated_budget_usd"]) - float(old_row.get("unallocated_budget_usd", 0))) > 1e-6):
+            mismatches.append(cid)
+        replayed.append(row)
+
+    out_path = run_dir / "output_replay.csv"
+    write_csv(out_path, replayed)
+    csv_problems = check_csv(out_path, ids)
+    summary = {
+        "run_id": run_id, "mode": "replay-traces", "cases": len(ids), "case_ids": ids,
+        "output": relative_output(out_path), "csv_problems": csv_problems,
+        "invalid_rows": [c for c, _ in invalid], "allocation_mismatches": mismatches,
+    }
+    (run_dir / "summary.json").write_text(json.dumps(summary, indent=1), encoding="utf-8")
+    write_manifest(run_dir, summary, ds)
+    print(f"replay {run_id}: {len(ids)} cases -> {out_path} | alloc mismatches: {len(mismatches)} | invalid: {len(invalid)} | csv problems: {len(csv_problems)}")
+    return 0 if not invalid and not csv_problems and not mismatches else 1
+
+
 def run(args) -> int:
     ds = load_dataset()
     ids = select_cases(ds, args)
@@ -131,14 +285,15 @@ def run(args) -> int:
     if full_scored:
         write_csv(run_dir / "output.csv", ordered)  # keep a copy with the run
 
-    invalid = [c for c in ids if traces[c]["validation"]["errors"]]
+    invalid = [c for c in ids if traces[c]["validation"]["row_errors"]]  # every trace comes from run_case
+    stage_failed = [c for c in ids if any(not e.startswith("spec_error:") for e in traces[c]["validation"]["stage_errors"])]
     fallbacks = [c for c in ids if traces[c]["validation"]["fallback_used"]]
     usage = {"calls": sum(t["usage"]["calls"] for t in traces.values()),
              "in_tokens": sum(t["usage"]["in_tokens"] for t in traces.values()),
              "out_tokens": sum(t["usage"]["out_tokens"] for t in traces.values())}
     summary = {
-        "run_id": run_id, "mode": "llm" if use_llm else "no-llm", "cases": len(ids), "case_ids": ids, "output": str(out_path),
-        "csv_problems": csv_problems, "invalid_rows": invalid, "fallbacks": fallbacks,
+        "run_id": run_id, "mode": "llm" if use_llm else "no-llm", "cases": len(ids), "case_ids": ids, "output": relative_output(out_path),
+        "csv_problems": csv_problems, "invalid_rows": invalid, "stage_errors": stage_failed, "fallbacks": fallbacks,
         "spec_errors": [c for c in ids if isinstance(traces[c].get("spec"), dict) and traces[c]["spec"].get("error")],
         "narrative_errors": [c for c in ids if isinstance(traces[c].get("narrative"), dict) and traces[c]["narrative"].get("error")],
         "usage": usage, "elapsed_s": round(time.perf_counter() - t0, 1),
@@ -147,6 +302,7 @@ def run(args) -> int:
     if any(c in ds.sample_ids for c in ids):
         summary["golden"] = golden_report(ds, {c: rows[c] for c in ids if c in ds.sample_ids})
     (run_dir / "summary.json").write_text(json.dumps(summary, indent=1, default=str), encoding="utf-8")
+    write_manifest(run_dir, summary, ds)
     (config.RUNS_DIR / "LATEST").write_text(run_id, encoding="utf-8")
 
     print(f"run {run_id}: {len(ids)} cases -> {out_path}")

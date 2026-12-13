@@ -9,7 +9,15 @@ import os
 from pathlib import Path
 
 CODE_DIR = Path(__file__).resolve().parent
-REPO_ROOT = CODE_DIR.parent
+
+
+def _detect_repo_root(code_dir: Path) -> Path:
+    """Repository checkout: code/ sits next to dataset/. Flat code.zip extract: the code files and
+    dataset/ share one folder, so dataset/ is inside the code folder itself."""
+    return code_dir if (code_dir / "dataset").is_dir() else code_dir.parent
+
+
+REPO_ROOT = _detect_repo_root(CODE_DIR)
 DATASET_DIR = Path(os.environ.get("DATASET_DIR", REPO_ROOT / "dataset"))
 TRACES_DIR = CODE_DIR / "traces"
 RUNS_DIR = CODE_DIR / "runs"
@@ -36,6 +44,14 @@ OUTPUT_HEADER = [
 _ENV_LOADED = False
 
 
+def env_candidates() -> list[Path]:
+    """Where .env is looked for, in order: the repository root, then the code folder."""
+    out = [REPO_ROOT / ".env"]
+    if CODE_DIR / ".env" not in out:
+        out.append(CODE_DIR / ".env")
+    return out
+
+
 def load_env() -> None:
     """Load the repository-root .env once. Existing environment variables win."""
     global _ENV_LOADED
@@ -46,9 +62,10 @@ def load_env() -> None:
     except ImportError:  # python-dotenv missing: rely on the process environment
         _ENV_LOADED = True
         return
-    env_file = REPO_ROOT / ".env"
-    if env_file.exists():
-        load_dotenv(env_file, override=False)
+    for env_file in env_candidates():
+        if env_file.exists():
+            load_dotenv(env_file, override=False)
+            break
     _ENV_LOADED = True
 
 

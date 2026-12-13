@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import config  # noqa: E402
 from data.loader import id_num, load_dataset  # noqa: E402
+from evaluation.menu_check import unit_economics  # noqa: E402
 from tools.numbers import collect_numbers, numbers_in, untraced, with_roundings  # noqa: E402
 
 
@@ -136,36 +137,6 @@ def date_numbers(req) -> set:
     return acc
 
 
-def _unit_value_for(ds, req: dict, trace: dict, ad_id: str) -> tuple[float | None, float]:
-    """Independent lookup of (unit_value, incentive) for net_value recomputation."""
-    req_uv = req.get("outcome_value_usd")
-    inc = float(req.get("incentive_cost_usd") or 0.0)
-    if req_uv is not None:
-        return float(req_uv), inc
-    parsed = (trace.get("spec") or {}).get("parsed") or {}
-    if req.get("incentive_cost_usd") is None and parsed.get("incentive_per_outcome_usd") is not None:
-        inc = float(parsed["incentive_per_outcome_usd"])
-    best_rank = None
-    best_val = None
-    best_before = True
-    for uv in parsed.get("unit_values") or []:
-        if uv.get("ad_id") not in (None, ad_id):
-            continue
-        eff = uv.get("effective_on")
-        if eff and eff > req["as_of"]:
-            continue
-        src = uv.get("source") or ""
-        lim = ds.limits.get(src) if src.startswith("ad-limit_") else None
-        rank = (1 if uv.get("ad_id") == ad_id else 0, eff or "", (lim or {}).get("reported_on") or "", id_num(src) if lim else -1)
-        if best_rank is None or rank >= best_rank:
-            best_rank = rank
-            best_val = uv.get("value_usd")
-            best_before = bool(uv.get("before_incentive", True))
-    if best_val is None:
-        return None, inc
-    return float(best_val), (inc if best_before else 0.0)
-
-
 def _opt_ratio(o: dict, objective: str) -> float | None:
     spend = float(o.get("spend_usd") or 0)
     outs = o.get("outcomes")
@@ -190,6 +161,44 @@ def _recompute_tests(trace: dict, unallocated: float) -> list[dict]:
         return feasibility.assess_all(TestSpec.model_validate(raw_test), unallocated)
     except Exception:
         return []
+
+
+# R2: a spec sub-question that asks for a new test, and the wording that makes such an ask conditional.
+_TEST_ASK_RE = re.compile(r"follow-?up|\bnext (?:test|edit|experiment|change)\b"
+                          r"|\b(?:propose|suggest|recommend|design|run)\w*\b[^?.]*\b(?:test|experiment)\b", re.I)
+_CONDITION_RE = re.compile(r"\bonly if\b|\bif needed\b|\bunless\b|\bprovided that\b"
+                           r"|\bif (?:the|there|it|any|a|an|its|their|we)\b", re.I)
+
+
+def requested_test_kind(sub_questions) -> str | None:
+    """How the spec's sub-questions ask for a proposed test: "required" when at least one asks without a
+    condition, "conditional" when every ask depends on a condition the evaluator cannot check (for
+    example "only if the cohort settles at zero"), None when no sub-question asks for a test (the
+    proposed_test flag alone is not enough to fail a case)."""
+    asks = [q for q in sub_questions or [] if isinstance(q, str) and _TEST_ASK_RE.search(q)]
+    if not asks:
+        return None
+    return "conditional" if all(_CONDITION_RE.search(q) for q in asks) else "required"
+
+
+def _r4_errors(c: dict, tests: list[dict], un: float) -> list[str]:
+    """R4 for one proposed comparison: its cost, budget fit and deadline fit against the recomputed tests."""
+    priced_tests = [t for t in tests if t.get("estimated_cost_usd") is not None]
+    if "estimated_cost_usd" not in c:
+        return ["R4 spec has test prices but proposed comparison lacks estimated_cost_usd"] if priced_tests else []
+    if not priced_tests:
+        return ["R4 proposed test has estimated_cost_usd but spec has no test prices"]
+    t = next((t for t in priced_tests if t.get("estimated_cost_usd") == c["estimated_cost_usd"]), None)
+    if t is None:
+        return ["R4 test cost not reproduced from the request terms"]
+    errors = []
+    if abs(float(c.get("available_for_test_usd", -1)) - un) > 0.005:
+        errors.append("R4 available_for_test_usd differs from the unallocated budget")
+    if c.get("fits_budget") != (un + 1e-9 >= float(c["estimated_cost_usd"])):
+        errors.append("R4 fits_budget inconsistent")
+    if "fits_deadline" in c and "fits_deadline" in t and c["fits_deadline"] != t["fits_deadline"]:
+        errors.append("R4 fits_deadline inconsistent with recomputed result_date")
+    return errors
 
 
 # ------------------------------------------------------------------------------------------
@@ -252,11 +261,11 @@ def evaluate_case(ds, trace: dict, expected_run_id: str | None = None) -> dict:
             rc["p_status"] == "confirmed"
             and m["primary"]["status"] == "unavailable"
             and ((req["objective"] == "cost_per_outcome" and not rc["outcomes"])
-                 or (req["objective"] == "net_value" and _unit_value_for(ds, req, trace, key[0])[0] is None))
+                 or (req["objective"] == "net_value" and unit_economics(ds, req, trace, key[0])[0] is None))
         )
         if m["primary"]["status"] != rc["p_status"] and not allowed_unavail:
             hard.append(f"R1 {key} primary status {m['primary']['status']} != {rc['p_status']}")
-        if m.get("qualifying_outcomes") != rc["outcomes"] and rc["p_status"] == "confirmed":
+        if m.get("qualifying_outcomes") != rc["outcomes"]:
             hard.append(f"R1 {key} outcomes {m.get('qualifying_outcomes')} != {rc['outcomes']}")
         if req["objective"] == "cost_per_outcome" and rc["outcomes"]:
             want = round(rc["spend"] / rc["outcomes"], 2)
@@ -266,7 +275,7 @@ def evaluate_case(ds, trace: dict, expected_run_id: str | None = None) -> dict:
             if m["primary"]["value"] != rc["outcomes"]:
                 hard.append(f"R1 {key} confirmed outcomes {m['primary']['value']} != {rc['outcomes']}")
         elif req["objective"] == "net_value" and rc["p_status"] == "confirmed":
-            uv, inc = _unit_value_for(ds, req, trace, key[0])
+            uv, inc = unit_economics(ds, req, trace, key[0])
             if uv is not None:
                 want = round(rc["outcomes"] * (uv - inc) - rc["spend"], 2)
                 if m["primary"]["value"] is None or abs(float(m["primary"]["value"]) - want) > 0.01:
@@ -280,6 +289,13 @@ def evaluate_case(ds, trace: dict, expected_run_id: str | None = None) -> dict:
                 hard.append(f"R1 {key} secondary {sec['value']} != {want}")
             if sec["meets_limit"] != passes(rc["num"], rc["den"], req["secondary_operator"], req["secondary_limit_pct"]):
                 hard.append(f"R1 {key} meets_limit wrong")
+        else:
+            if sec.get("value") is not None:
+                hard.append(f"R1 {key} {rc['s_status']} secondary value {sec.get('value')} must be null")
+            if sec.get("numerator") is not None or sec.get("denominator") is not None:
+                hard.append(f"R1 {key} {rc['s_status']} secondary counts must be null")
+            if sec.get("meets_limit") is not None and not (rc["s_status"] == "pending" and bound_passes(req, trace, key)):
+                hard.append(f"R1 {key} {rc['s_status']} secondary meets_limit must be null")
         for rid in rc["report_ids"]:
             if rid not in cited:
                 soft.append(f"E4 {key} report {rid} not cited")
@@ -288,15 +304,17 @@ def evaluate_case(ds, trace: dict, expected_run_id: str | None = None) -> dict:
     allocs = row.get("allocations_json", [])
     total = 0.0
     per_scope: Counter = Counter()
-    funded = set()
+    per_ad_scope: Counter = Counter()  # its keys are the funded (ad, scope) options
     menu_keys = {tuple(pt["option"].split("@")) for m in (trace.get("constraints") or {}).get("menu") or []
                  for pt in m.get("parts", []) if "@" in str(pt.get("option"))}
     for a in allocs:
         key = (a["ad_variant_id"], a["scope"]["scope_id"])
         amt = a["allocation_usd"]
-        funded.add(key)
         total += amt
         per_scope[key[1]] += amt
+        per_ad_scope[key] += amt
+        if amt < 1:
+            hard.append(f"D1 {key} amount {amt} < $1")
         if not isinstance(amt, int) and not float(amt).is_integer():
             hard.append(f"D1 {key} amount {amt} not whole dollars")
         if key[1] not in eligible:
@@ -317,14 +335,17 @@ def evaluate_case(ds, trace: dict, expected_run_id: str | None = None) -> dict:
             pv = (m_row or {}).get("primary", {}).get("value")
             if pv is None or float(pv) <= 0:
                 hard.append(f"D4 {key} funded without positive net value ({pv})")
+    for key, amt in per_ad_scope.items():
         lim = in_force_limit(ds, key[1], key[0], as_of)
         if lim is not None and amt > float(lim["max_spend_usd"]) + 1e-9:
-            hard.append(f"D2 {key} ${amt} above in-force {lim['limit_id']} ${lim['max_spend_usd']:g}")
+            hard.append(f"D2 {key} ${amt:g} above in-force {lim['limit_id']} ${lim['max_spend_usd']:g}")
     for s, amt in per_scope.items():
         cap = (ds.scopes.get(s) or {}).get("max_spend_usd")
         if cap is not None and amt > float(cap) + 1e-9:
             hard.append(f"D2 scope {s} ${amt:g} above cap ${cap:g}")
     un = float(row.get("unallocated_budget_usd") or 0)
+    if un < -1e-9:
+        hard.append(f"D3 unallocated budget {un:g} is negative")
     if total > budget + 1e-9 or abs(total + un - budget) > 0.005:
         hard.append(f"D3 budget does not reconcile: {total:g} + {un:g} != {budget:g}")
     cons = trace.get("constraints") or {}
@@ -397,16 +418,15 @@ def evaluate_case(ds, trace: dict, expected_run_id: str | None = None) -> dict:
             if c.get("comparison_id") is not None or not c.get("decision_rule"):
                 hard.append("R2 proposed comparison needs comparison_id null and a decision rule")
             tests = _recompute_tests(trace, un) or ((trace.get("narrative") or {}).get("tests") or [])
-            if "estimated_cost_usd" in c and tests:
-                t = next((t for t in tests if t.get("estimated_cost_usd") == c["estimated_cost_usd"]), None)
-                if t is None:
-                    hard.append("R4 test cost not reproduced from the request terms")
-                elif abs(float(c.get("available_for_test_usd", -1)) - un) > 0.005:
-                    hard.append("R4 available_for_test_usd differs from the unallocated budget")
-                elif c.get("fits_budget") != (un + 1e-9 >= float(c["estimated_cost_usd"])):
-                    hard.append("R4 fits_budget inconsistent")
-                elif "fits_deadline" in c and "fits_deadline" in t and c["fits_deadline"] != t["fits_deadline"]:
-                    hard.append("R4 fits_deadline inconsistent with recomputed result_date")
+            hard.extend(_r4_errors(c, tests, un))
+    parsed = (trace.get("spec") or {}).get("parsed") or {}
+    if (parsed.get("outputs") or {}).get("proposed_test") and not any(
+            c.get("status") == "proposed" for c in row.get("comparisons_json", [])):
+        ask = requested_test_kind(parsed.get("sub_questions"))
+        if ask == "required":
+            hard.append("R2 spec requires proposed_test but comparisons_json has no proposed comparison")
+        elif ask == "conditional":
+            soft.append("R2 conditional test request not proposed (condition not verified by the evaluator)")
     for cr in row.get("creative_recommendations_json", []):
         sid = cr.get("source_id") or ""
         ref = cr.get("reference") or ""
@@ -422,17 +442,23 @@ def evaluate_case(ds, trace: dict, expected_run_id: str | None = None) -> dict:
     v = trace.get("validation") or {}
     if v.get("fallback_used"):
         soft.append(f"fallback text used ({v.get('fallback_reason')})")
-    if (trace.get("spec") or {}).get("error"):
-        soft.append(f"spec extraction failed ({(trace['spec']['error'])[:80]})")
-    if (trace.get("constraints") or {}).get("error"):
-        soft.append(f"constraint build failed ({(trace['constraints']['error'])[:80]})")
+    # A failed stage is reported once: with its message when the stage recorded one, otherwise by the
+    # code the pipeline added to validation.errors ("spec_error:<type>", "constraints_error:<type>").
+    stage_msgs = {"spec_error": ("spec extraction failed", (trace.get("spec") or {}).get("error")),
+                  "constraints_error": ("constraint build failed", (trace.get("constraints") or {}).get("error"))}
+    for label, msg in stage_msgs.values():
+        if msg:
+            soft.append(f"{label} ({msg[:80]})")
+    for err in v.get("errors") or []:
+        if not stage_msgs.get(err.split(":", 1)[0], ("", None))[1]:
+            soft.append(f"validation error ({err})")
     for g in trace.get("gates") or []:
         if g.get("compliant") == "unknown":
             soft.append(f"gate {g['ad_id']}@{g['scope_id']} could not be verified (blocked conservatively)")
 
     verdict = "FAIL" if hard else ("WARN" if soft else "PASS")
     return {"case_id": cid, "verdict": verdict, "hard": hard, "soft": soft, "steps": steps,
-            "funded": sorted(f"{a}@{s}" for a, s in funded), "unallocated": un, "budget": budget,
+            "funded": sorted(f"{a}@{s}" for a, s in per_ad_scope), "unallocated": un, "budget": budget,
             "mode": trace.get("mode"), "n_options": len(rows)}
 
 
@@ -512,9 +538,9 @@ def judge_case(llm, ds, trace: dict) -> dict:
     facts["computed"] = {
         "wants": pack.get("wants"), "asked": spec_pack.get("sub_questions"),
         "scopes": pack.get("scopes"), "funded_totals": pack.get("funded_totals"),
-        "constraints": pack.get("constraints") or None,
-        "allocation_steps": (pack.get("allocation") or {}).get("fill_steps") or None,
-        "creatives": creatives_compact or None,
+        "constraints": pack.get("constraints"),
+        "allocation_steps": (pack.get("allocation") or {}).get("fill_steps"),
+        "creatives": creatives_compact,
         "options": [{k: o.get(k) for k in keep if o.get(k) not in (None, [], {})} for o in pack.get("options") or []],
     }
     facts["computed"] = {k: v for k, v in facts["computed"].items() if v not in (None, [], {})}
@@ -585,7 +611,7 @@ def load_traces(ids: list[str]) -> dict:
 
 
 def write_report(path: Path, run_id: str, results: list[dict], judges: dict, calib: dict | None,
-                 summary: dict, twist_bench: dict | None = None) -> None:
+                 summary: dict, twist_bench: dict | None = None, extra_sections: list[str] | None = None) -> None:
     counts = Counter(r["verdict"] for r in results)
     check_counts = Counter()
     for r in results:
@@ -606,8 +632,9 @@ def write_report(path: Path, run_id: str, results: list[dict], judges: dict, cal
         "- **Reasoning**: each decision-metric row is recomputed independently from the raw reports "
         "(latest snapshot visible at `as_of`, pooled per ad and scope) and compared field by field; "
         "numbers in comparison findings and in the rationale must trace to the evidence pack; analyzed "
-        "comparisons must use recorded, visible arms; test cost and feasibility are recomputed; "
-        "creative timestamps must match the cited video segment.",
+        "comparisons must use recorded, visible arms; a proposed test is required when a spec "
+        "sub-question asks for one without a condition (a conditional ask only warns); test cost and "
+        "feasibility are recomputed; creative timestamps must match the cited video segment.",
         "- **Decision**: only eligible scopes and campaign ads are funded, in whole dollars, within ad, "
         "scope and shared caps and the budget; every funded option has settled outcomes and a settled "
         "secondary rate inside the limit; the greedy order is consistent with the objective; block and "
@@ -658,8 +685,9 @@ def write_report(path: Path, run_id: str, results: list[dict], judges: dict, cal
             "## Independent twist benchmark (trace-free ground truth)",
             "",
             "Trace-based checks alone can pass a `--no-llm` baseline that ignores request-specific rules. "
-            "This independent check grades 28 hand-derived scored twist cases directly against their expected allocations "
-            "without reading `trace['spec']` (`evaluation/twist_benchmark.py`):",
+            f"This independent check grades {twist_bench['total']} hand-derived scored twist cases directly against their expected allocations "
+            "without reading `trace['spec']` (`evaluation/twist_benchmark.py`; expectations in "
+            "`evaluation/twist_benchmark_cases.json`, evaluator data that the pipeline never reads):",
             "",
             f"- **Exact allocation match:** {twist_bench['matched']}/{twist_bench['total']}",
             "",
@@ -671,6 +699,7 @@ def write_report(path: Path, run_id: str, results: list[dict], judges: dict, cal
         if twist_bench.get("mismatches"):
             lines += ["", "Mismatches: " + ", ".join(m["case_id"] for m in twist_bench["mismatches"])]
         lines.append("")
+    lines += extra_sections or []
     lines += ["## Verdict per case", ""]
     for r in results:
         j = judges.get(r["case_id"]) or {}
@@ -714,36 +743,57 @@ def main(argv=None) -> int:
     ids = summary.get("case_ids") or list(ds.scored_ids)
     traces = load_traces(ids)
     missing = [c for c in ids if c not in traces]
-    results = [evaluate_case(ds, traces[c], expected_run_id=run_id) for c in ids if c in traces]
+    results = []
+    for c in ids:
+        if c in traces:
+            results.append(evaluate_case(ds, traces[c], expected_run_id=run_id))
+        else:
+            results.append({
+                "case_id": c, "verdict": "WARN", "hard": [],
+                "soft": ["E0 trace file missing"], "steps": [],
+                "funded": [], "unallocated": 0.0,
+                "budget": float((ds.requests.get(c) or {}).get("budget_usd") or 0),
+                "mode": None, "n_options": 0,
+            })
 
+    eval_dir = config.RUNS_DIR / f"{run_id}-eval"
+    log_file = eval_dir / "llm_calls.jsonl"
     judges: dict = {}
-    if not args.no_judge:
+    if args.no_judge:
+        log_file.unlink(missing_ok=True)
+    else:
         from llm.client import LLMClient, missing_keys
         if missing_keys(("judge",)):
             print("judge skipped: keys/models missing for the judge provider")
         else:
-            eval_dir = config.RUNS_DIR / f"{run_id}-eval"
             eval_dir.mkdir(parents=True, exist_ok=True)
-            log_file = eval_dir / "llm_calls.jsonl"
-            if log_file.exists():
-                log_file.unlink()  # avoid double-counting calls if the evaluator is re-run on the same run_id
+            log_file.unlink(missing_ok=True)  # avoid double-counting calls if the evaluator is re-run on the same run_id
             llm = LLMClient(run_dir=eval_dir, fresh=False)
             with ThreadPoolExecutor(max_workers=args.workers) as ex:
                 for cid, j in zip(ids, ex.map(lambda c: judge_case(llm, ds, traces[c]) if c in traces else {}, ids)):
                     judges[cid] = j
             for r in results:
+                if r["case_id"] not in traces:
+                    continue
                 j = judges.get(r["case_id"]) or {}
-                if j.get("score") is not None and j["score"] <= 2:
-                    r["soft"].append(f"J judge score {j['score']}/5")
-                    if r["verdict"] == "PASS":
-                        r["verdict"] = "WARN"
+                if j.get("score") is None:
+                    note = f"J judge failed ({j.get('error') or 'no score'})"
+                elif j["score"] <= 2:
+                    note = f"J judge score {j['score']}/5"
+                else:
+                    continue
+                r["soft"].append(note)
+                if r["verdict"] == "PASS":
+                    r["verdict"] = "WARN"
 
     from evaluation.twist_benchmark import evaluate_twist_benchmark
     twist_bench = evaluate_twist_benchmark(traces)
     sample_traces = load_traces(list(ds.sample_ids))
     calib = calibration(ds, sample_traces) if sample_traces else None
+    from evaluation.ablation import report_lines
+    extra = report_lines(ds, {c: traces[c] for c in ids if c in traces})
     out = config.EVALUATION_DIR / "evaluation.md"
-    write_report(out, run_id, results, judges, calib, summary, twist_bench=twist_bench)
+    write_report(out, run_id, results, judges, calib, summary, twist_bench=twist_bench, extra_sections=extra)
     from evaluation.usage import write_usage_report
     write_usage_report(run_id)
     counts = Counter(r["verdict"] for r in results)

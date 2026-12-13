@@ -1,4 +1,4 @@
-"""One-time targeted media checks for the creative rules in force (Gemini, media only).
+"""One-time targeted media checks for the creative rules in force (Gemini or DeepSeek vision, media only).
 
 The generic description in cache/creatives.json is written once without knowing the rules. A
 rule such as "must visibly show a light upper and a contrasting Swoosh" is better answered by a
@@ -90,6 +90,31 @@ def save_checks(data: dict) -> None:
     tmp.replace(RULE_CHECKS_FILE)
 
 
+def _build_rule_prompt(ad: dict, paths: list[Path], crop: str, window: str,
+                       todo: dict, has_crop: bool, has_windows: bool) -> str:
+    rules = [{"rule_id": k, "text": v["requirement"], **({"played_window": v["played_window"]} if v["played_window"] else {})}
+             for k, v in todo.items()]
+    return (load_prompt("check_rule")
+            + (f"\n\nThe images were cropped in code to the {crop} the rule says is shown; judge only what "
+               "is visible." if has_crop else "")
+            + (f"\n\nFor the video you see only frames from the window that played ({window}), every 0.5 s, "
+               "labelled with their time: nothing outside them was shown in this placement." if has_windows else "")
+            + "\n\nTHE AD (text served with the media, not part of it): " + json.dumps(
+                {"copy": ad.get("ad_copy"), "cta_button": ad.get("cta"), "headline": ad.get("headline")},
+                ensure_ascii=False)
+            + "\n\nMEDIA FILES (in order): " + ", ".join(p.name for p in paths)
+            + "\n\nRULES:\n" + json.dumps(rules, ensure_ascii=False))
+
+
+def _log_rule_usage(provider: str, model: str, ad_id: str,
+                    method: str, ts: str, elapsed_ms: int, usage: dict) -> None:
+    cost = config.estimate_cost(provider, model, ts, usage.get("input_tokens", 0),
+                                usage.get("cached_tokens", 0), usage.get("output_tokens", 0))
+    with open(USAGE_LOG, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"ts": ts, "role": "rule_check", "provider": provider, "model": model, "file": ad_id,
+                             "method": method, "latency_ms": elapsed_ms, **usage, "est_cost_usd": cost}) + "\n")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=None, help="at most this many ads (vision calls)")
@@ -123,18 +148,7 @@ def main(argv=None) -> int:
             images = {p: crop_image(p, crop) for p in paths if crop and p.suffix.lower() != ".mp4"}
             win_s = next(iter(todo.values()))["window_s"]
             windows = {p: tuple(win_s) for p in paths if win_s and p.suffix.lower() == ".mp4"}
-            rules = [{"rule_id": k, "text": v["requirement"], **({"played_window": v["played_window"]} if v["played_window"] else {})}
-                     for k, v in todo.items()]
-            prompt = (load_prompt("check_rule")
-                      + (f"\n\nThe images were cropped in code to the {crop} the rule says is shown; judge only what "
-                         "is visible." if images else "")
-                      + (f"\n\nFor the video you see only frames from the window that played ({window}), every 0.5 s, "
-                         "labelled with their time: nothing outside them was shown in this placement." if windows else "")
-                      + "\n\nTHE AD (text served with the media, not part of it): " + json.dumps(
-                          {"copy": ds.ads[ad_id].get("ad_copy"), "cta_button": ds.ads[ad_id].get("cta"),
-                           "headline": ds.ads[ad_id].get("headline")}, ensure_ascii=False)
-                      + "\n\nMEDIA FILES (in order): " + ", ".join(p.name for p in paths)
-                      + "\n\nRULES:\n" + json.dumps(rules, ensure_ascii=False))
+            prompt = _build_rule_prompt(ds.ads[ad_id], paths, crop, window, todo, bool(images), bool(windows))
             t0 = time.time()
             try:
                 out, usage, method = vc.ask_media(paths, prompt, image_bytes=images, video_windows=windows or None)
@@ -158,13 +172,7 @@ def main(argv=None) -> int:
                              "model": vc.model, "checker": checker, "rule_check_version": RULE_CHECK_VERSION, "method": method, "cropped": bool(images), "checked_at": ts,
                              "prompt_version": config.PROMPT_VERSION}
             save_checks(data)
-            with open(USAGE_LOG, "a", encoding="utf-8") as fh:
-                prov = "gemini" if checker == "gemini" else provider
-                cost = config.estimate_cost(prov, vc.model, ts, usage.get("input_tokens", 0),
-                                            usage.get("cached_tokens", 0), usage.get("output_tokens", 0))
-                fh.write(json.dumps({"ts": ts, "role": "rule_check", "provider": prov, "model": vc.model, "file": ad_id,
-                                     "method": method, "latency_ms": round((time.time() - t0) * 1000), **usage,
-                                     "est_cost_usd": cost}) + "\n")
+            _log_rule_usage(provider, vc.model, ad_id, method, ts, round((time.time() - t0) * 1000), usage)
             done += 1
             print(f"[{done}] {ad_id}: {len(todo)} rule(s){f' on the {crop} crop' if crop else ''} ({method}, {vc.model})", flush=True)
     live = {k for a in per_ad for k in per_ad[a]}

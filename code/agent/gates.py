@@ -101,6 +101,16 @@ def requirement_text(reason: str | None) -> tuple[str, dict]:
     return " ".join(keep), flags
 
 
+def _add_question_candidate(out: list[dict], seen: set, scope_id: str, ad_id: str, gate, source: str) -> None:
+    key = (scope_id, ad_id)
+    if key in seen:
+        return
+    seen.add(key)
+    out.append({"scope_id": scope_id, "ad_id": ad_id, "requirement": gate.requirement, "source": source,
+                "played_window_only": bool(gate.played_window_only), "check_served_media": True,
+                "preview_master": False})
+
+
 def gate_candidates(ds, req: dict, options, spec=None) -> list[dict]:
     """One candidate per (scope, ad) whose in-force limit states a creative requirement,
     plus gates the request spec lists from the question."""
@@ -118,42 +128,24 @@ def gate_candidates(ds, req: dict, options, spec=None) -> list[dict]:
             continue
         seen.add(key)
         out.append({"scope_id": o.scope_id, "ad_id": o.ad_id, "requirement": text, "source": lim["limit_id"], **flags})
-    for g in (getattr(spec, "creative_gates", None) or []):
+    gates = getattr(spec, "creative_gates", None) or []
+    for g in gates:
         src = g.source or "question"
-        if src.startswith("ad-limit_"):
-            lim = ds.limits.get(src)
-            if lim is None or not V.visible(lim["reported_on"], req["as_of"]) or not V.visible(lim["effective_on"], req["as_of"]):
-                continue  # future or unknown limit: not a rule today
-            cur = V.limit_in_force(ds, lim["scope_id"], lim["ad_id"], req["as_of"])
-            if cur is None or cur["limit_id"] != src:
-                continue  # superseded
+        if src.startswith("ad-limit_") and V.active_limit(ds, src, req["as_of"]) is None:
+            continue  # future, unknown, or superseded limit: not a rule today
         ads = g.ad_ids or sorted({o.ad_id for o in options if not g.scope_id or o.scope_id == g.scope_id})
         for ad in ads:
             for o in options:
-                if o.ad_id != ad or (g.scope_id and o.scope_id != g.scope_id):
-                    continue
-                key = (o.scope_id, o.ad_id)
-                if key in seen:
-                    continue
-                seen.add(key)
-                out.append({"scope_id": o.scope_id, "ad_id": ad, "requirement": g.requirement, "source": src,
-                            "played_window_only": bool(g.played_window_only), "check_served_media": True,
-                            "preview_master": False})
+                if o.ad_id == ad and (not g.scope_id or o.scope_id == g.scope_id):
+                    _add_question_candidate(out, seen, o.scope_id, ad, g, src)
     # A question rule the spec attached to several ads (or to none, meaning all) is a rule for the
     # placement under review: every ad that could be funded must meet it, including one the spec
     # left out by naming a wrong ad id or only one scope. Rules aimed at one ad stay with that ad.
-    placement_rules = [g for g in (getattr(spec, "creative_gates", None) or [])
-                       if not (g.source or "question").startswith("ad-limit_") and len(g.ad_ids or []) != 1]
+    placement_rules = [g for g in gates if not (g.source or "question").startswith("ad-limit_") and len(g.ad_ids or []) != 1]
     if placement_rules:
         g = placement_rules[0]
         for o in options:
-            key = (o.scope_id, o.ad_id)
-            if key in seen:
-                continue
-            seen.add(key)
-            out.append({"scope_id": o.scope_id, "ad_id": o.ad_id, "requirement": g.requirement, "source": "question",
-                        "played_window_only": bool(g.played_window_only), "check_served_media": True,
-                        "preview_master": False})
+            _add_question_candidate(out, seen, o.scope_id, o.ad_id, g, "question")
     return out
 
 
@@ -219,6 +211,13 @@ def creative_facts(ds, req: dict, ad_id: str, creative_cache: dict, scope_id: st
     return facts
 
 
+def _base_verdict(cand: dict, **extra) -> dict:
+    verdict = {"scope_id": cand["scope_id"], "ad_id": cand["ad_id"], "source": cand["source"],
+               "requirement": cand["requirement"], "compliant": "unknown", "evidence": "", "reference": "", "usage": []}
+    verdict.update(extra)
+    return verdict
+
+
 def judge_gates(rc, req: dict, candidates: list[dict], tc) -> list[dict]:
     """LLM role B. Returns one verdict dict per candidate (with usage).
 
@@ -260,17 +259,13 @@ def judge_gates(rc, req: dict, candidates: list[dict], tc) -> list[dict]:
         seen = visual_check(rc.ds, req, cand)
         if seen:
             payload["visual_check"] = seen
-        verdict = {"scope_id": cand["scope_id"], "ad_id": cand["ad_id"], "source": cand["source"],
-                   "requirement": cand["requirement"], "compliant": "unknown", "evidence": "", "reference": "", "usage": []}
-        if seen:
-            verdict["visual_check"] = seen
+        verdict = _base_verdict(cand, **({"visual_check": seen} if seen else {}))
         try:
-            out, usage, raw = ask(payload, req["case_id"])
+            out, usage, _raw = ask(payload, req["case_id"])
             verdict["usage"] = usage
-            for r in out.results:
-                if r.ad_id == cand["ad_id"]:
-                    verdict.update({"compliant": r.verdict(), "evidence": r.evidence, "reference": r.reference})
-                    break
+            r = next((r for r in out.results if r.ad_id == cand["ad_id"]), None)
+            if r is not None:
+                verdict.update({"compliant": r.verdict(), "evidence": r.evidence, "reference": r.reference})
         except Exception as exc:
             verdict["error"] = f"{type(exc).__name__}: {exc}"
         results[i] = verdict
@@ -287,11 +282,10 @@ def judge_gates(rc, req: dict, candidates: list[dict], tc) -> list[dict]:
                    "rule": {"requirement": requirement, "source": "question",
                             "played_window_only": any(c.get("played_window_only") for c in group)},
                    "question_rule_note": JOINT_RULE_NOTE, "candidates": entries}
-        verdicts = {i: {"scope_id": candidates[i]["scope_id"], "ad_id": candidates[i]["ad_id"], "source": candidates[i]["source"],
-                        "requirement": requirement, "compliant": "unknown", "evidence": "", "reference": "", "usage": [],
-                        "judged_with": [c["ad_id"] for c in group]} for i in idxs}
+        judged_with = [c["ad_id"] for c in group]
+        verdicts = {i: _base_verdict(candidates[i], judged_with=judged_with) for i in idxs}
         try:
-            out, usage, raw = ask(payload, req["case_id"])
+            out, usage, _raw = ask(payload, req["case_id"])
             verdicts[idxs[0]]["usage"] = usage  # one call: count its usage once
             by_ad = {r.ad_id: r for r in out.results}
             for i in idxs:

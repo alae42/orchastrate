@@ -1,11 +1,11 @@
 # Evaluation report
 
-Run evaluated: `20261213T020511Z-scored` (llm mode, 500 scored cases). Every verdict below is computed from the case trace (`traces/<case_id>.json`) and the raw dataset.
+Run evaluated: `20261213T082550Z-scored` (llm mode, 500 scored cases). Every verdict below is computed from the case trace (`traces/<case_id>.json`) and the raw dataset.
 
 ## How the evaluator works
 
 - **Evidence**: the campaign brief and case scopes were retrieved and performance was queried (tool-call log); every cited id exists and was published by `as_of`; no tool returned a report published after the cutoff; every metric row's outcome and secondary report is cited.
-- **Reasoning**: each decision-metric row is recomputed independently from the raw reports (latest snapshot visible at `as_of`, pooled per ad and scope) and compared field by field; numbers in comparison findings and in the rationale must trace to the evidence pack; analyzed comparisons must use recorded, visible arms; test cost and feasibility are recomputed; creative timestamps must match the cited video segment.
+- **Reasoning**: each decision-metric row is recomputed independently from the raw reports (latest snapshot visible at `as_of`, pooled per ad and scope) and compared field by field; numbers in comparison findings and in the rationale must trace to the evidence pack; analyzed comparisons must use recorded, visible arms; a proposed test is required when a spec sub-question asks for one without a condition (a conditional ask only warns); test cost and feasibility are recomputed; creative timestamps must match the cited video segment.
 - **Decision**: only eligible scopes and campaign ads are funded, in whole dollars, within ad, scope and shared caps and the budget; every funded option has settled outcomes and a settled secondary rate inside the limit; the greedy order is consistent with the objective; block and reservation requests book complete signed amounts within the stated maximum.
 - **Judge**: an LLM reads the question, the computed facts and the written plan and scores 1-5 whether the text answers every part of the question and stays supported by the facts.
 - **Verdict**: FAIL if any hard check fails (E1-E3, R1, R2 visibility, R4, D1-D5); WARN for soft issues (uncited report, untraced number, room left unexplained, fallback text, unverifiable creative gate, judge score <= 2); PASS otherwise.
@@ -18,13 +18,14 @@ Run evaluated: `20261213T020511Z-scored` (llm mode, 500 scored cases). Every ver
 | WARN | 29 |
 | FAIL | 0 |
 
-LLM judge: mean score 4.38 over 500 cases (2: 28, 3: 49, 4: 126, 5: 297).
+LLM judge: mean score 4.41 over 500 cases (2: 27, 3: 43, 4: 127, 5: 303).
 
 Findings by check:
 
 | Check | Count |
 |---|---|
-| J | 28 |
+| J | 27 |
+| R2 | 1 |
 | gate | 1 |
 
 ## Calibration on the 37 worked samples
@@ -43,7 +44,7 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 
 ## Independent twist benchmark (trace-free ground truth)
 
-Trace-based checks alone can pass a `--no-llm` baseline that ignores request-specific rules. This independent check grades 28 hand-derived scored twist cases directly against their expected allocations without reading `trace['spec']` (`evaluation/twist_benchmark.py`):
+Trace-based checks alone can pass a `--no-llm` baseline that ignores request-specific rules. This independent check grades 28 hand-derived scored twist cases directly against their expected allocations without reading `trace['spec']` (`evaluation/twist_benchmark.py`; expectations in `evaluation/twist_benchmark_cases.json`, evaluator data that the pipeline never reads):
 
 - **Exact allocation match:** 28/28
 
@@ -64,6 +65,50 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 | test_slot_exclusivity | 1/1 |
 | unit_value | 2/2 |
 
+## Ablation: what the LLM stages changed (no-LLM baseline rerun in memory, $0)
+
+The deterministic pipeline was rerun without any LLM for the 500 evaluated cases and compared with this run. 429 allocations are identical; 71 differ. Each difference is labelled with the first LLM-derived mechanism in its trace (menu, quote, gate, exclusion, shared cap, bound, value from the text):
+
+| Mechanism | Cases | Examples |
+|---|---|---|
+| creative gate failed | 30 | case_61, case_64, case_71, case_93, case_101, case_103 ... |
+| booking quote (block or reservation) | 21 | case_54, case_59, case_63, case_145, case_197, case_228 ... |
+| shared cap | 9 | case_82, case_207, case_221, case_332, case_333, case_375 ... |
+| value per outcome from the text | 6 | case_36, case_44, case_158, case_296, case_532, case_569 |
+| fixed menu | 2 | case_293, case_442 |
+| other | 1 | case_236 |
+| pending-secondary bound | 1 | case_642 |
+| request exclusion | 1 | case_455 |
+
+## Guardrail telemetry
+
+How often each self-check, validator step and fallback fired across the 500 traces:
+
+| Guardrail | Fired (cases) | Fix kept (cases) |
+|---|---|---|
+| Spec self-check: a dollar amount in the question that the spec did not use | 0 | 0 |
+| Writer self-check: numbers not traced to the evidence | 8 | 8 |
+| Writer self-check: place names copied from the prompt's examples | 18 | 18 |
+| Writer self-check: facts that contradict the computed allocation | 44 | 44 |
+| Validator dropped invalid writer parts | 1 | - |
+| Template fallback for the whole narrative | 0 | - |
+| Creative gate blocked an option | 58 | - |
+| Creative gate could not verify a rule (option blocked) | 1 | - |
+
+## Parity: output.csv against the traces
+
+- Header matches the output contract: yes
+- Rows in output.csv: 500; rows with a trace: 500
+- Cells compared (each trace row serialized by the pipeline's CSV writer): 4000; mismatches: 0
+- Evaluated traces with no output.csv row: 0
+
+## Rationale length and lead
+
+| Rationales | Count | Median words | Mean words | Median chars | Mean chars | First sentence names a funded ad |
+|---|---|---|---|---|---|---|
+| This run | 500 | 161 | 163.1 | 936.5 | 949 | 388/496 (78%) |
+| Worked samples (dataset/sample_output.csv) | 37 | 30 | 30.9 | 171 | 177 | 18/35 (51%) |
+
 ## Verdict per case
 
 ### case_36: PASS
@@ -74,11 +119,11 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 1, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_09@scope_1379: +$125 (stopped by budget); $0 left; ad_11@scope_1379: no room (budget exhausted)
 
-### case_37: PASS
+### case_37: WARN
 
 - Decision: ad_98@scope_655, ad_98@scope_656; $30 of $130 unallocated; 3 options evaluated.
-- Judge: 3/5 (The rationale says ad_97 'still has $65 of room left but no budget behind it,' but computed shows ad_97@scope_655 cap_room_after_allocation_usd is 65.0 while the allocation_steps state 'ad_97@scope_655: no room (scope room exhausted)' — the plan's own claim that Colorado room is exhausted ($0 remaining) contradicts the $65 room figure it cites for ad_97, and the scope cap of 65 is shared with ad_98's $65 allocation, so the 'room left' framing is inconsistent with the allocation logic.; The rationale claims 'both markets' approved room is used up' and 'Room remaining: Colorado $0 and Texas $0,' but the $30 unallocated is explained by scope room exhaustion; this is consistent with allocation_steps, yet the ad_97 $65 room statement conflicts with it.)
-- Reasons: all evidence, reasoning and decision checks passed.
+- Judge: 2/5 (The rationale claims the deck credited ad_97 with 154 outcomes and that 'only 88 of the 154 outcomes it was credited with (57.14%) are settled qualifying orders.' This misattributes the deck credit: the deck_credit_fact shows ad_97 in Colorado was credited 154, but ad_97's own settled qualifying outcomes are 88 (of 561 installs). The 154 figure belongs to ad_98@scope_655, not ad_97. The statement conflates two different options and is unsupported.; The rationale says 'All outcome counts are settled, so nothing waits on the 19 October deadline.' While outcome_count_status is 'settled' for all options, the claim that nothing waits on the deadline is an inference not directly supported; the deadline is a decision deadline, not an outcome-settlement date, so this framing is weakly supported.)
+- Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_98@scope_655: +$65 (stopped by scope room); $65 left; ad_97@scope_655: no room (scope room exhausted); ad_98@scope_656: +$35 (stopped by scope room); $30 left
 
@@ -174,7 +219,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_55: PASS
 
 - Decision: ad_47@scope_338; $60 of $120 unallocated; 2 options evaluated.
-- Judge: 3/5 (No explicit statement of what should happen to the test beyond the proposed comparison (e.g., whether to pause/keep the current ad_46 cohort running while the test is proposed); Creative recommendations credit specific elements (CTA, image, copy) to ad_47's performance, but no comparison changed those elements alone — the ad_46 vs ad_47 difference is confounded across multiple elements, so per the rules these elements cannot be credited individually; The rationale says 'the West Coast scope is ineligible' — supported (scope_339 eligible=0), fine, but the creative reasons attribute ad_47's 60 downloads to its CTA/image/copy without an isolated comparison)
+- Judge: 3/5 (No explicit answer on whether to revise the next creative beyond the proposed test (the 'revise the next creative' question is only partly addressed); No priced/defined follow-up test option or cost line for the ad_46 test (acknowledged as absent, but the test plan is left incomplete); Creative recommendations credit ad_47's CTA, image, and copy as drivers of its 60 downloads at $5.28, but no comparison changed a single element alone, so these attributions are unsupported (peer/benchmark reasoning only); The comparison is proposed with no completed data, yet creative changes are recommended as if the funded ad's elements caused the outcome)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_47@scope_338: +$60 (stopped by ad cap); $60 left
@@ -284,7 +329,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_71: PASS
 
 - Decision: ad_200@scope_1094; $0 of $150 unallocated; 2 options evaluated.
-- Judge: 4/5 (The follow-up A/B test is not framed as a single isolated creative edit with the approved cue, audience, placement, offer, destination, and CTA explicitly held fixed; the second recommendation proposes moving the CTA cue earlier, which conflicts with keeping the approved cue fixed.; The second creative recommendation proposes moving the "Shop now" CTA cue earlier, but the question requires keeping the approved cue fixed; this is not a valid single-edit test under the stated constraint.; The comparison finding correctly notes the arms differ in whole footage, but the proposed follow-up test does not clearly isolate one creative element while holding the approved cue fixed.)
+- Judge: 5/5
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 3, 'query_performance': 1, 'inspect_creative': 6, 'get_ab_test': 2, 'get_delivery': 4, 'get_video_segments': 4}
 - Step: allocation: ad_200@scope_1094: +$150 (stopped by budget); $0 left
@@ -293,7 +338,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_72: PASS
 
 - Decision: ad_85@scope_1097; $0 of $120 unallocated; 2 options evaluated.
-- Judge: 5/5
+- Judge: 4/5 (The creative recommendation's reason states the funded Flipkart ad 'currently shows one polo shirt on a model against a plain backdrop,' but the media summary describes a polo shirt with black bottoms and a grid pattern (not clearly a single item), and the peer creative is described as '3 pieces forming 1 clothing set' — the 'complete outfit' framing is a reasonable inference but the 'one polo shirt' characterization is a slight overstatement of the media summary.; The rationale says the peer's 2.51% interaction rate is 'context only' — supported, but the plan does not explicitly note that the peer's engagement event (engagement_interaction) is a different success event than the client's first-order objective, which is the core reason Meesho cannot set an engagement target; the stated reasons (peer ad, out of scope, mismatched window) are supported but the event-definition mismatch is the more direct justification.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'get_delivery': 1, 'inspect_creative': 3}
 - Step: allocation: ad_85@scope_1097: +$120 (stopped by budget); $0 left; ad_86@scope_1097: no room (budget exhausted)
@@ -314,11 +359,11 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 1, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_127@scope_352: +$160 (stopped by budget); $0 left; ad_128@scope_352: no room (budget exhausted)
 
-### case_75: WARN
+### case_75: PASS
 
 - Decision: ad_54@scope_1102; $0 of $130 unallocated; 2 options evaluated.
-- Judge: 2/5 (The rationale claims the current ad_54 artwork shows model-level cards ("Claude Opus 4.6," "Highest spend") that fail the ownership visual check, but the gate for ad_54 is compliant: its on-image subheadline states the required team/project/key ownership breakdown and the CTA is "Learn More." This contradicts the facts and wrongly implies a refresh must add the breakdown.; The rationale says ad_54 is the only unit that passes the signed placement note because of its CTA, but ad_55 is excluded for failing the placement rule (ad-limit_641) including the ownership-breakdown artwork requirement, not solely the CTA; the framing is imprecise though the exclusion itself is correct.)
-- Reasons: J judge score 2/5
+- Judge: 5/5
+- Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 4}
 - Step: allocation: ad_54@scope_1102: +$130 (stopped by budget); $0 left
 - Step: excluded: ad_55@scope_1102 (not allowed: ad-limit_641 placement rule not met)
@@ -420,7 +465,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_89: PASS
 
 - Decision: ad_33@scope_154; $0 of $150 unallocated; 2 options evaluated.
-- Judge: 4/5 (The creative recommendation for ad_33 proposes adding a CTA label, but no comparison isolated a CTA change (CTA label was held fixed and absent in both arms), so crediting/attributing a CTA benefit is not supported by a controlled comparison.; The ad_33 media_summary in computed is truncated and does not explicitly confirm 'seven angled smartphones' or the 'Stack Leatherette / A Finer Way To Stack' text, so that creative detail is only weakly supported.)
+- Judge: 5/5
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'get_ab_test': 1, 'inspect_creative': 3}
 - Step: allocation: ad_33@scope_154: +$150 (stopped by budget); $0 left
@@ -522,7 +567,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_109: PASS
 
 - Decision: ad_61@scope_366; $68 of $135 unallocated; 2 options evaluated.
-- Judge: 4/5 (The creative recommendation for ad_58 attributes ad_61's better performance to the copy/CTA change, but the comparison between ad_58 and ad_61 is not a controlled single-element test (different ads, different spend, different cohorts), so crediting the copy element alone is weakly supported.; The proposed comparison lists 'spend per arm' as held fixed, but no priced test option exists in the pack, so this constraint is asserted rather than evidenced.)
+- Judge: 4/5 (Creative recommendation for ad_58 attributes ad_61's success to the preview-and-checklist copy, but the comparison varied only the creative element in a proposed (not run) test; crediting the copy element as the cause of ad_61's 44 outcomes/3.28% CTR vs 2.05% is a cross-ad inference, not a controlled single-element comparison.; The ad_58 comparison arm is described as 'ad_58 revised creative' vs 'ad_58 current creative' with spend per arm held fixed, but no priced test option is recorded; the plan itself notes results would arrive after the 2026-04-10 deadline, so the comparison is proposed only — acceptable but the creative recommendation's causal 'reason' overstates support.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 2, 'get_ad_limits': 3, 'query_performance': 1, 'inspect_creative': 4, 'get_delivery': 2, 'get_video_segments': 2}
 - Step: allocation: ad_61@scope_366: +$67 (stopped by ad cap); $68 left
@@ -880,7 +925,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_161: PASS
 
 - Decision: ad_92@scope_208; $0 of $125 unallocated; 2 options evaluated.
-- Judge: 4/5 (Minor: the rationale says the incumbent has 'only 3 events of cushion' and that 3 more returns would push it to 9.53% — this matches computed (additional_events_before_fail 3, rate_if_one_more_event_pct 9.53), but the phrasing '3 more returns' vs '3 more events' is slightly loose; still supported.; Minor: creative recommendation for ad_92 references 'product image and headline' and a 'studio product shot' — the media summary supports a plain white background product shot, but 'headline' is not clearly evidenced as a distinct element; weakly supported.)
+- Judge: 4/5 (Minor: the rationale says the incumbent has 'only 3 events of cushion' and that 3 more returns would push it to 9.53% — the computed data shows additional_events_before_fail = 3 and rate_if_one_more_event_pct = 9.53, so the 9.53% figure corresponds to one more event, not three; the cushion claim is supported but the rate framing is slightly imprecise.; Minor: the rationale describes the latest returns review as removing seven returned orders 'from the second treatment block,' which matches delivery_649's reconciliation note, but the plan does not reconcile that delivery_649's retained count (83) differs from the option-level count (113) — a small clarity gap rather than an error.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 3, 'query_performance': 1, 'get_ab_test': 1, 'get_delivery': 3, 'inspect_creative': 2}
 - Step: allocation: ad_92@scope_208: +$125 (stopped by budget); $0 left
@@ -898,7 +943,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_164: PASS
 
 - Decision: ad_01@scope_400; $0 of $120 unallocated; 2 options evaluated.
-- Judge: 4/5 (The rationale describes ad_01 as 'the drill-and-toddler image' and ad_05 as 'the other New York ad'; the creative media summaries do not mention a toddler, so that descriptor is not supported by the evidence.; The rationale states the dashboard's 27 is 'a rolling 14-day figure including repeat household submissions and pending checks' — the evidence only shows a confirmed_eligible_kit_request count of 27 in event_counts; the 14-day/repeat/pending explanation is not supported by the provided facts.)
+- Judge: 4/5 (The rationale asserts the operational dashboard export shows 27 as a rolling 14-day submission count including repeat households and pending checks; the provided facts only establish that the dashboard is newer/operational and cannot be used, not the specific figure 27 or its composition.; Minor: the rationale's characterization of ad_01 as a 'family-context' ad is not clearly supported by the creative copy, which is model-check/kit-request focused.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 9}
 - Step: allocation: ad_01@scope_400: +$120 (stopped by budget); $0 left; ad_05@scope_400: no room (budget exhausted)
@@ -1023,7 +1068,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_182: PASS
 
 - Decision: ad_54@scope_307, ad_55@scope_308; $63 of $196 unallocated; 3 options evaluated.
-- Judge: 4/5 (No explicit statement of the projected/expected outcome counts for the test arms (only cost and per-arm affordability are given); Creative recommendation for ad_54 image cites specific dashboard figures ('$884K spent this week', 'Claude Opus 4.6 / $598,400', '984M / Total tokens consumed') that are not present in the provided media_summary, so those quoted details are unsupported; The comparison's held-fixed 'Media (same AI cost-ownership image)' and the ad_54 image recommendation assert the image shows per-team/per-project cost ownership, which the media_summary does not confirm)
+- Judge: 4/5 (The rationale says the Northeast ad_54 is 'the stronger of the two on the primary metric at $4.08 versus $5.10 for the West Coast ad,' but the excluded Northeast ad_55@scope_307 actually has the lowest cost per outcome at $3.19; the comparison is only between the two funded placements, which is defensible but the wording 'the two' is slightly ambiguous.; The creative recommendation for ad_54 references an image headline/subheadline ('AI costs. Clearer ownership.' / '$884K spent this week' / 'Opus 4.6 / Highest spend') that is not present in the provided media_summary, so that specific creative detail is not supported by the evidence.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 3}
 - Step: allocation: ad_54@scope_307: +$60 (stopped by ad cap); $136 left; ad_55@scope_308: +$73 (stopped by scope room); $63 left
@@ -1199,11 +1244,11 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 - Step: allocation: ad_55@scope_425: +$130 (stopped by budget); $0 left
 - Step: excluded: ad_54@scope_425 (target_company_share_of_booked_demos 77.5% misses the >= 80% limit)
 
-### case_210: PASS
+### case_210: WARN
 
 - Decision: ad_136@scope_427; $63 of $125 unallocated; 2 options evaluated.
 - Judge: 3/5 (No explicit answer to whether the next creative should be revised after the disappointing launch (the creative recommendations are given but the 'should we revise' question is not directly addressed); No explicit statement of what should happen to the test (continue/stop) beyond the follow-up test condition; Creative recommendations are provided for ad_135 and ad_136, but the account note conditions a follow-up creative test for ad_135 on a settled zero count; the plan correctly says no test is proposed, yet still lists a creative recommendation for ad_135, which is inconsistent with that condition; The rationale does not clearly state the test's disposition (e.g., continue ad_136, hold ad_135) as a direct answer to 'what should happen to the test')
-- Reasons: all evidence, reasoning and decision checks passed.
+- Reasons: R2 conditional test request not proposed (condition not verified by the evaluator)
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_136@scope_427: +$62 (stopped by ad cap); $63 left
 - Step: excluded: ad_135@scope_427 (primary result pending at the cutoff)
@@ -1252,7 +1297,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_216: PASS
 
 - Decision: ad_195@scope_1169; $0 of $160 unallocated; 2 options evaluated.
-- Judge: 3/5 (The follow-up A/B test is not framed as a single proposed change on the rollout-ready creative (ad_195); the Quick Share isolation is proposed on the non-renewable edit's window (00:09.1–00:10.8), which is not part of the rollout-ready served window (00:00–00:05.2); The Quick Share demo shot at 00:09.1–00:10.8 belongs to the non-renewable edit's played window (00:07.8–00:12), not the rollout-ready ad_195 window (00:00–00:05.2); proposing to isolate it on ad_195 is inconsistent with the rollout-ready creative; The creative recommendation cites segment CTA rates from delivery_2084 (the excluded edit) as the basis for a test on ad_195, mixing evidence across edits)
+- Judge: 4/5 (Minor: the rationale says the other edit's window "never shows" the required introduction, which matches the gate evidence, but the comparison's varied description attributes arm_01 to 00:07.8–00:12 and arm_02 to 00:00–00:05.2 while the gate for ad_195 references 00:00–00:01.0 — consistent, not contradictory, but the served-window end for ad_195 (00:05.2) is not explicitly tied to the gate reference in the text.; Minor: the follow-up's varied element (longer Quick Share overlay/Accept tap hold) is a plausible single change, but the creative recommendation cites segment 00:09.1–00:10.8 as the strongest CTA pull while 00:10.8–00:12 is marginally higher (0.79 vs 0.77); the claim "strongest CTA pull sits in the later segments" is supported as a group but the single-segment attribution is slightly loose.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 2, 'get_ad_limits': 3, 'query_performance': 1, 'inspect_creative': 6, 'get_ab_test': 2, 'get_video_segments': 4}
 - Step: allocation: ad_195@scope_1169: +$160 (stopped by budget); $0 left
@@ -1338,7 +1383,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_228: PASS
 
 - Decision: ad_198@scope_1174; $0 of $145 unallocated; 2 options evaluated.
-- Judge: 3/5 (No explicit statement of what counts as a qualifying publication is fully tied to the success event definition beyond a brief gloss (partially addressed); The follow-up A/B test is described but the single proposed change is muddled: one recommendation says 'keep the played window as fixed baseline' (not a test change) while another proposes swapping the headline to a 'published-URL proof line' that is not an approved line of copy; Creative recommendation cites headline "One schedule the whole team can see" and a 'published-URL proof line' as on-screen copy, but no such copy appears in the provided creatives/media summaries; the only ad_copy given is 'Build the assigned starter workflow, check that it works, and verify the URL after you publish.'; Third creative recommendation invents a new brief with specific end-card text 'Build what you need with' / 'Lovable' at 00:12.0–00:15.0 and 'Thursday–Sunday shifts, approved leave' details not present in the evidence)
+- Judge: 4/5 (The follow-up test's proposed headline "published-URL proof line" is not quoted from any provided copy; the only ad copy given is the CTA line, so the exact test copy is unspecified.; The proposed A/B test varies the on-screen headline, but no headline copy ("One schedule the whole team can see" or a published-URL proof line) appears in the provided creative data; these strings are not supported by the facts.; The creative recommendation citing "Build what you need with" / "Lovable" end-card at 00:12.0–00:15.0 is not supported: the media summary only gives first_cta_at 00:12.5 and a truncated first_frame, with no end-card copy or that timestamp range.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 2, 'get_ad_limits': 3, 'query_performance': 1, 'inspect_creative': 6, 'get_ab_test': 2, 'get_video_segments': 4, 'get_delivery': 2}
 - Step: allocation: ad_198@scope_1174: booked the complete $145 block (ad-limit_814); projected 7 outcomes
@@ -1493,7 +1538,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_249: PASS
 
 - Decision: ad_192@scope_792; $0 of $130 unallocated; 2 options evaluated.
-- Judge: 3/5 (No follow-up A/B test is proposed on the rollout-ready creative (the creative_recommendations are all 'keep as-is' items, not a single-change test with cue/audience/placement/offer/destination/CTA held fixed); The pickup-time selector recommendation cites reference '00:04.0–00:07.0' and quotes 'Pickup time', '3–6 mins', 'or schedule', '11:10-11:15', '11:15-11:20', but the played window for ad_192 is 00:00–00:03.9 and no such shot or copy appears in the provided evidence — unsupported creative detail; The opening-frame recommendation quotes overlays 'STARBUCKS® REWARDS', '[FUNKY MUSIC]', 'Coffee break?' and a 'green iced Starbucks drink' that are not in the provided media_summary/segment evidence — unsupported)
+- Judge: 4/5 (The proposed follow-up A/B test does not keep the CTA fixed as the question requires; it varies the CTA (Learn More vs Install Now), which is one of the elements the client said to hold fixed except for the single proposed change.; The proposed test varies the CTA while the question requires the CTA to stay fixed; the single proposed change should be something other than the CTA (e.g., a creative element within the rollout-ready ad_192).; The proposed test's held_fixed list includes 'copy' and 'video asset' but the varied element (CTA) is itself part of the approved creative, creating an internal inconsistency with the instruction to keep the CTA fixed.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 3, 'query_performance': 1, 'inspect_creative': 4, 'get_ab_test': 1, 'get_delivery': 2, 'get_video_segments': 2}
 - Step: allocation: ad_192@scope_792: +$130 (stopped by budget); $0 left
@@ -1568,7 +1613,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_260: PASS
 
 - Decision: ad_47@scope_457; $60 of $120 unallocated; 2 options evaluated.
-- Judge: 4/5 (The creative recommendation for ad_46 proposes changing its CTA from "Learn more" to "Download" and cites ad_47's confirmed $5.29 cost per outcome as the reason, but ad_47 differs from ad_46 in many elements (copy, media, audience history), so the CTA alone is not isolated as the cause; this is a weakly supported attribution rather than a clean single-element comparison.; The proposed comparison lists "spend per arm" as held fixed but no per-arm spend figure is given in the evidence, so that detail is asserted rather than supported.)
+- Judge: 4/5 (The creative_recommendations reference ad_46's image as a 'vertical 4:5 shot of a woman technician... fitting a champagne-gold NVIDIA-branded server bezel' and ad_47's image as 'one-point perspective down a data center aisle, at least 6 visible rack bays with 3 stacked champagne-gold bezels each' — these specific visual details (aspect ratio, person, rack-bay counts, bezel counts) are not present in the provided media_summary, which only lists colors and materials; the image-scene claims are unsupported.; The second creative recommendation proposes changing ad_46's CTA from 'Learn more' to 'Download' and cites ad_47's 'Download' as the reason, but the comparison attributes the CTA difference to a confirmed cost-per-outcome advantage; the CTA is not isolated as the varied element in any settled comparison, so crediting 'Download' as the driver is weakly supported.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 2, 'get_ad_limits': 3, 'query_performance': 1, 'inspect_creative': 4, 'get_delivery': 2, 'get_video_segments': 2, 'get_ab_test': 2, 'calc': 1}
 - Step: allocation: ad_47@scope_457: +$60 (stopped by ad cap); $60 left
@@ -1627,7 +1672,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_268: PASS
 
 - Decision: ad_202@scope_1196; $0 of $130 unallocated; 2 options evaluated.
-- Judge: 3/5 (No explicit follow-up A/B test proposed on the rollout-ready creative (the creative_recommendations only cover today's booking and a new brief, not a defined test with arms/hypothesis); The 'single proposed change' framing is not cleanly honored: multiple creative changes are proposed (hold dialog longer, move CTA earlier, new brief) rather than one isolated change with everything else held fixed; The pacing recommendation cites '44 clicks' for segment 00:03.8–00:05.2, but the evidence only gives 0.84 CTA per 100 starts and 78.48% retention; the 44-click figure is not in the provided data; The new-creative-brief recommendation cites ad-limit_827 (a superseded spec) as its source and asserts the superseded spec required the Highlights draft, which conflicts with the in-force handoff; using a superseded limit as justification is weakly supported)
+- Judge: 4/5 (No explicit reconciliation of the served cut against the live brief beyond the gate evidence (the superseded preliminary spec requiring the Highlights section is not addressed as a reconciliation point); The follow-up A/B test's single proposed change is stated, but the plan does not explicitly restate that the approved cue, audience, placement, offer, destination, and CTA stay fixed for the follow-up beyond listing them in held_fixed; Creative recommendation cites '44 clicks' for segment 00:03.8–00:05.2, but the evidence only gives 0.84 CTA per 100 starts and 78.48% retention; the click count is not in the provided data; The rationale says the funded cut's failure rate is '3.8 points under the 12% limit' — supported (3.8) — but the 'room for 11 more events and 8.52% if one more lands' is supported; no error there)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 3, 'query_performance': 1, 'inspect_creative': 4, 'get_ab_test': 2, 'get_delivery': 2, 'get_video_segments': 4}
 - Step: allocation: ad_202@scope_1196: +$130 (stopped by budget); $0 left
@@ -1762,7 +1807,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_291: PASS
 
 - Decision: ad_128@scope_475; $0 of $160 unallocated; 2 options evaluated.
-- Judge: 4/5 (The rationale states the historical outcomes-per-dollar and settled secondary rate are 'not visible as separate numeric values in the pack,' but the pack does provide outcomes_per_100_usd (29.07 and 22.84) and secondary rate/counts; this is a vague/incorrect framing though the projections themselves match the computed block_forecast.; The rationale does not explicitly state the unallocated-budget fallback condition (leave budget unallocated if neither offers positive net value), though it notes the budget is fully allocated; minor gap in addressing that part.)
+- Judge: 4/5 (The rationale states the historical outcomes-per-dollar and settled secondary rate are 'not visible as separate numeric values in the records,' which is inaccurate: outcomes_per_100_usd (29.07 and 22.84) and the secondary counts/rates are provided in the records; the projections themselves are correct.; Minor: the rationale does not explicitly restate the 'leave budget unallocated if neither offers positive net value' condition, though it notes the budget is fully allocated.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_128@scope_475: booked the complete $160 block (ad-limit_763); projected 36 outcomes
@@ -2074,7 +2119,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_333: PASS
 
 - Decision: ad_71@scope_1414, ad_72@scope_1413; $15 of $150 unallocated; 2 options evaluated.
-- Judge: 4/5 (The creative recommendation for ad_71 proposes moving the parlour name (Panchvati, Nashik) to the first line, but the cited reference for ad_71 is a street address ("PLOT NO.-29..." / "WALUJ MAHANAGAR...") that does not contain the parlour name; the ad_copy mentions Panchvati but the on-image text order claim is only weakly tied to the evidence.; The rationale states the shared cap is $135 effective 2026-05-18, which matches the question and computed constraints, but the plan does not explicitly reconcile the $158 cap from 2026-05-12 as superseded in the same sentence as the $135 figure — it does mention it later, so this is minor.)
+- Judge: 4/5 (Explicit statement of how many dollars can go into next week's budget (the $150 future ad_72 limit effective 2026-05-22) — the plan only says it is 'future' and not usable today, without stating the amount that could go into next week's budget; The creative recommendation for ad_72 claims the current ad 'leads with the address line' and proposes showing the parlour name first, but the media summary shows the on-image text begins 'AMUL PARLOUR NOW OPEN AT' — the claim that the address leads is not clearly supported; The ad_71 creative recommendation asserts the address sits in the 'bottom 24%' of the image, a layout detail not present in the provided media summary)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_72@scope_1413: +$85 (stopped by ad cap); $65 left; ad_71@scope_1414: +$50 (stopped by shared cap ad_71+ad_72); $15 left
@@ -2358,7 +2403,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_377: PASS
 
 - Decision: ad_13@scope_1266; $0 of $130 unallocated; 2 options evaluated.
-- Judge: 4/5 (The creative_recommendations list includes a second item (pickup-time scheduling shot) sourced from ad_13 itself, not from the peer creative; the question asked for one idea from the peer creative, so this extra self-referential recommendation is beyond scope though not factually wrong.; The rationale's claim that the text ad 'still has $130 of cap room' is supported by computed cap_room_after_allocation_usd 130.0, but framing it as available 'if you want to add spend later' slightly overstates since the budget is exhausted and scope cap is 130.)
+- Judge: 4/5 (The creative recommendation for the pickup-time scheduling shot (00:04–00:07) is sourced to ad_13 itself, not the peer creative; the client asked for one idea from the peer creative, and only the first recommendation (source_id ad_17) satisfies that. The second is an extra internal idea, not a peer-inspired one.; Minor: the rationale says the peer extract is 'not usable as a benchmark' — supported by comparability.usable_as 'not usable' and mismatched reporting windows — but the plan does not explicitly note the peer's engagement numbers (1296 interactions, 3.5% interaction rate) as the inspiration source beyond the visual detail; acceptable but slightly thin.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'get_delivery': 1, 'inspect_creative': 3}
 - Step: allocation: ad_13@scope_1266: +$130 (stopped by budget); $0 left; ad_12@scope_1266: no room (budget exhausted)
@@ -2512,7 +2557,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_396: PASS
 
 - Decision: ad_46@scope_898, ad_47@scope_899; $25 of $120 unallocated; 3 options evaluated.
-- Judge: 4/5 (Rationale says '$25 stays unallocated because both approved markets are at their spend caps' — the West Coast scope cap is $35 and the Northeast scope cap is $60, so the $25 is unallocated because scope room is exhausted, which is consistent, but the phrasing 'both approved markets are at their spend caps' is slightly imprecise since ad_47@scope_898 still has $60 of its own cap room (the rationale does clarify this later).; Rationale states 'of the 133 downloads it credits, only 91 (68.42%) are settled qualifying outcomes' — supported by deck_credit_fact, but the framing 'downloads it credits' vs 'settled qualifying outcomes' is a reasonable paraphrase of the provided fact.)
+- Judge: 4/5 (Rationale says '$25 stays unallocated because both approved markets are at their spend caps' — the West Coast scope cap is $35 and the Northeast scope cap is $60, both fully used, so this is consistent with the allocation steps; however the phrasing 'both approved markets are at their spend caps' is slightly imprecise since ad_47@scope_898 still has $60 of ad cap room (the analyst does note this later).; The rationale's claim that ad_47 in the Northeast 'gets nothing because that market's room is already used by ad_46' is supported by the allocation steps (scope room exhausted), though ad_47@scope_898 has a lower cost per outcome than ad_47@scope_899 ($5.26 vs $7.26) — the analyst does not flag this trade-off, a minor gap in reasoning.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_46@scope_898: +$60 (stopped by scope room); $60 left; ad_47@scope_898: no room (scope room exhausted); ad_47@scope_899: +$35 (stopped by scope room); $25 left
@@ -2607,7 +2652,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_409: PASS
 
 - Decision: ad_212@scope_1281; $0 of $120 unallocated; 2 options evaluated.
-- Judge: 5/5
+- Judge: 4/5 (The proposed follow-up test varies the delivered image (tipping vs upright dresser), but the upright-dresser image is the one that fails the in-force trafficking note (ad-limit_897/898 require a tilted dresser with open drawers); testing it 'inside the clearance' is questionable since that visual is non-compliant for this slot.; The proposed test's held-fixed list includes 'Copy' and 'CTA' but the varied element is described only as 'the delivered image only' — acceptable, though the upright arm would not clear the trafficking note, so the test as framed may not be runnable in-scope.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 4, 'get_ab_test': 1, 'get_delivery': 2}
 - Step: allocation: ad_212@scope_1281: +$120 (stopped by budget); $0 left
@@ -2616,16 +2661,16 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_411: PASS
 
 - Decision: ad_171@scope_202; $0 of $120 unallocated; 2 options evaluated.
-- Judge: 3/5 (Where the creative edit could be repeated beyond Hyderabad (e.g., other eligible scopes) is not addressed; Pune is ineligible, so no repeat location is identified.; Claims the improvement 'can be credited to that single creative edit' — the comparison varied the added opening line, but the analyst's own held_fixed list and the data do not establish that the opening line alone drove the outcome; the credit claim is stronger than the evidence supports.; States the control ad_85 'has no room left because the budget is exhausted, though it still has $120 of cap room' — conflates budget exhaustion with cap room in a confusing/contradictory way; the allocation step says no room due to budget exhausted, but cap_room_after_allocation is $120.)
+- Judge: 4/5 (The question asks where the creative edit could be repeated; the plan only funds Hyderabad and notes Pune is ineligible, but does not explicitly state there is no other eligible placement to repeat the edit in (i.e., no repeat location identified).; Minor: the rationale says the comparison was 'reported on 2026-07-26' — no such date appears in the provided facts, so this specific date is unsupported.; Minor: the rationale states the control 'gets no money because the budget is exhausted' — supported by allocation steps, but the phrasing could imply the control was rejected on merit rather than budget; acceptable but slightly vague.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'get_ab_test': 1, 'inspect_creative': 2}
 - Step: allocation: ad_171@scope_202: +$120 (stopped by budget); $0 left; ad_85@scope_202: no room (budget exhausted)
 
-### case_412: WARN
+### case_412: PASS
 
 - Decision: ad_146@scope_135; $0 of $130 unallocated; 2 options evaluated.
-- Judge: 2/5 (The rationale claims the new opening can be credited because 'the only change was the added first sentence, with offer, CTA, media, body copy, market and dates held fixed.' The comparison's varied element is the caption sentence, but the creative copy shows ad_146's body copy is identical to ad_13's original sentence, so the added sentence is the only copy difference — however the comparison's held_fixed list does not include 'body copy' as unchanged in the way claimed; more importantly the analyst asserts a single-element change supports crediting, which the comparison does support, but the rationale also states the two delivery blocks are 'both in Seattle and both settled' with specific spend figures ($528.08 and $352.08) that do not appear in computed or referenced_deliveries — delivery_536 and delivery_537 report only outcome counts (48 and 144), not per-block spend; the $528.08/$352.08 split is invented.; The rationale says the incumbent 'sits at 8.73% (88 of 1008), 1.27 points under' — supported. But it says the new opening has 'room for 8 more events before it fails' — supported by computed (additional_events_before_fail 8).)
-- Reasons: J judge score 2/5
+- Judge: 3/5 (The rationale claims the new opening can be credited because 'the only change was the added first sentence, with offer, CTA, media, body copy, market and dates held fixed' — but the comparison's varied element is the caption sentence, and the creative copy shows ad_146 adds a new opening line while ad_13's copy differs; the claim that body copy was held fixed is contradicted by the creatives (ad_146 has an extra first sentence, so body copy is not identical).; The rationale states the two delivery blocks are '48 orders on $528.08 and 144 orders on $352.08' — these per-delivery spend figures are not in the provided data (only pooled spend $880.16 and outcome counts 48/144 are given), so the split spend numbers are unsupported.)
+- Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'get_ab_test': 1, 'get_delivery': 2, 'inspect_creative': 2}
 - Step: allocation: ad_146@scope_135: +$130 (stopped by budget); $0 left; ad_13@scope_135: no room (budget exhausted)
 
@@ -2753,11 +2798,11 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 - Step: allocation: none
 - Step: excluded: ad_107@scope_548 (first_attempt_assigned_test_link_share 93.0% misses the >= 94% limit); ad_108@scope_548 (first_attempt_assigned_test_link_share 92.0% misses the >= 94% limit)
 
-### case_430: WARN
+### case_430: PASS
 
 - Decision: ad_67@scope_913, ad_68@scope_914; $38 of $145 unallocated; 3 options evaluated.
-- Judge: 2/5 (The rationale misattributes the deck credit: it says the deck credited 224 outcomes to the London ad_68 version, but the deck_credit_fact shows ad_68 in Greater London was credited 224 with 140 (62.5%) settled — the 224 figure belongs to ad_67@scope_913's qualifying outcomes, so the framing conflates the two.; The rationale states 'both approved markets are at their spend caps' as the reason for holding back $38, but the allocation steps show ad_68@scope_913 had no room because scope room was exhausted, and the $38 is simply unallocated budget, not a cap constraint across both markets.)
-- Reasons: J judge score 2/5
+- Judge: 3/5 (Explicit statement of available spend room per approved market (Greater London $72, West Midlands $35) as a standalone answer; Claims 'both approved markets are at their spend caps' as the reason for holding back $38, but the $38 is unallocated because scope room is exhausted after allocations, not because markets are 'at caps' in a way that misstates the room; the room figures ($72 and $35) are not clearly stated as the available room per market.; States '20 more events before it fails' for Greater London — computed says additional_events_before_fail is 20, which matches; however the rationale attributes the 3.35 points and 4.82% correctly. No error there.)
+- Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 5}
 - Step: allocation: ad_67@scope_913: +$72 (stopped by scope room); $73 left; ad_68@scope_913: no room (scope room exhausted); ad_68@scope_914: +$35 (stopped by scope room); $38 left
 
@@ -2798,7 +2843,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_435: PASS
 
 - Decision: ad_220@scope_1289; $0 of $160 unallocated; 2 options evaluated.
-- Judge: 3/5 (A clean follow-up A/B test on the rollout-ready creative (ad_220) changing exactly one element while holding cue, audience, placement, offer, destination, and CTA fixed — the plan only says 'test any rewrite separately' and proposes no concrete single-variable test; Creative recommendation #2 cites the end card with 'the grocery bag' and the 'Spend less. Smile more.' tagline and Shop Now CTA, but the provided media_summary/creative data does not confirm a grocery bag image or that exact tagline; this creative detail is unsupported; The 'strongest CTA pull' claim attributes 0.96/0.98 to the winning delivery's end segments, but the comparison of segments across deliveries is not established as a single-element change; the CTA-pull attribution is weakly supported)
+- Judge: 4/5 (Minor: the rationale says 'Chicago stays at $0 because that scope is not eligible' — supported by scope_1290 eligible=0, but Chicago was not part of the client's question, so it is extraneous rather than wrong.; Minor: the creative recommendation for the end card cites segment CTA pull (0.96/0.98 per 100 starts) as a reason to keep it, but those figures come from the winning delivery's segments and are not a controlled comparison isolating the end card; the 'keep' recommendation is defensible on the approved-package basis but the causal framing is slightly loose.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 2, 'get_ad_limits': 4, 'query_performance': 1, 'inspect_creative': 6, 'get_ab_test': 2, 'get_video_segments': 4}
 - Step: allocation: ad_220@scope_1289: +$160 (stopped by budget); $0 left
@@ -2874,7 +2919,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_446: PASS
 
 - Decision: ad_101@scope_324, ad_102@scope_323; $54 of $176 unallocated; 3 options evaluated.
-- Judge: 3/5 (The test is framed around the Da Hong Pao (oolong) ad, but the success event is a fulfilled paid featured tiramisu drink order; the plan does not clearly tie the larger-crop test to the tiramisu drink outcome the client asked about; No explicit statement of whether the 2026-07-24 decision deadline supports the test (it only says no review date is attached); The creative recommendation for ad_101 proposes enlarging cups in the Orange County creative, but ad_101's media summary describes two cups (matcha and tiramisu) and the plan calls it the 'matcha ad' in the rationale while funding it as the 'tiramisu tea ad' — inconsistent labeling of the same ad; The rationale calls ad_101@scope_323 the 'Los Angeles matcha ad' and ad_101@scope_324 the 'Orange County tiramisu tea ad', but both share the same ad_101 copy offering both Da Hong Pao and matcha; the matcha/tiramisu distinction is not supported by the creative data)
+- Judge: 5/5
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_102@scope_323: +$51 (stopped by ad cap); $125 left; ad_101@scope_324: +$71 (stopped by scope room); $54 left
@@ -2970,7 +3015,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_457: PASS
 
 - Decision: ad_167@scope_189; $0 of $150 unallocated; 2 options evaluated.
-- Judge: 3/5 (The assignment audit, paid-receipt and rejected-code reconciliation is not actually performed — the plan says those counts are 'not in the pack' and only restates 81 purchases and 27 of 321 rejected codes, without reconciling the audit or confirming one paid receipt-verified purchase per eligible campaign code.; The plan does not explicitly state the per-code counting rule (one paid receipt-verified purchase per eligible campaign code) as applied to the 81 outcomes.; The plan claims 'both historical arms used the full uncropped image' — this is not supported by the provided facts (no evidence about historical arm artwork is given).; The plan says the assignment audit/paid-receipt/rejected-code counts are 'not in the pack', but the pack does contain the rejected-code counts (27 of 321, 30 of 327) and outcome counts; the reconciliation was requested and should have been attempted rather than dismissed.)
+- Judge: 3/5 (Reconciliation of the assignment audit, paid receipts, and rejected codes is not actually performed — the plan only says those counts are absent and restates the 81 purchases and 27 of 321 rejected codes without reconciling them against the audit or paid receipts; The 'one paid receipt-verified purchase per eligible campaign code' counting rule is not explicitly applied or confirmed in the rationale; The plan asserts 'both historical arms used the full uncropped image' — this is not supported by the provided records (no evidence about how historical arms rendered the image); The comparison 'varied' element is described as adding a caption, but the ad_167 copy also prepends a sentence; the claim that the only change was the added caption is consistent with computed creatives, so acceptable, though the 'held_fixed' claim of 'matched audit window' is not evidenced in the records)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 4, 'get_ab_test': 1}
 - Step: allocation: ad_167@scope_189: +$150 (stopped by budget); $0 left; ad_71@scope_189: no room (budget exhausted)
@@ -2983,12 +3028,12 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'get_ab_test': 1, 'inspect_creative': 2}
 - Step: allocation: ad_159@scope_169: +$125 (stopped by budget); $0 left; ad_50@scope_169: no room (budget exhausted)
 
-### case_459: PASS
+### case_459: WARN
 
 - Decision: ad_24@scope_1306; $30 of $140 unallocated; 2 options evaluated.
-- Judge: 4/5 (Explicit statement of which enrollment roster is latest/eligible and which approved slot quotes apply (the superseded vs in-force limit distinction is not called out); Rationale says ad_25 'has no room' because the scope cap is exhausted, but computed shows ad_25 cap_room_after_allocation_usd of 110.0; the real reason it is unfunded is the shared scope cap already consumed by ad_24, which is stated but the 'no room' phrasing is imprecise; Creative recommendation for ad_24 describes the in-image button as 'Read the guide' while the ad CTA is 'Download'; this is consistent with the gate evidence but the rationale could be clearer that the button text is artwork, not the CTA)
-- Reasons: all evidence, reasoning and decision checks passed.
-- Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 3, 'query_performance': 1, 'inspect_creative': 5}
+- Judge: 2/5 (The plan concludes the test should be booked on Standard with results read 2026-02-26, but the client asked whether a meaningful test can run by the February 25 readout. Standard's fits_deadline is false (result_date 2026-02-26, one day late), and Accelerated fits_deadline true but fits_sample false (13 available per arm vs 16 needed). So no option satisfies both sample and deadline; the plan should state that a meaningful opening-copy test cannot be completed by the February 25 readout, rather than recommending booking Standard.; The 'choose the larger sample if both fit' rule is misapplied: the plan picks Standard as 'the larger qualifying option' even though Standard does not fit the deadline, so it is not a qualifying option for the stated readout.)
+- Reasons: J judge score 2/5
+- Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 4, 'query_performance': 1, 'inspect_creative': 5, 'get_delivery': 2}
 - Step: allocation: ad_24@scope_1306: +$110 (stopped by scope room); $30 left; ad_25@scope_1306: no room (scope room exhausted)
 
 ### case_460: PASS
@@ -3128,7 +3173,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_479: PASS
 
 - Decision: ad_181@scope_227; $0 of $150 unallocated; 2 options evaluated.
-- Judge: 4/5 (The creative recommendation for ad_117 (test showing the purple case/clip-on fit earlier) has no supporting comparison or computed creative detail tying that element to an outcome; it is a speculative idea rather than a supported finding.; The claim that the opening-line edit 'can be applied in California now' is stated as settled, but the decision deadline is 2026-07-20 and the plan does not explicitly frame rollout timing against that deadline; minor vagueness.)
+- Judge: 5/5
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 2, 'get_ad_limits': 2, 'query_performance': 1, 'get_ab_test': 2, 'inspect_creative': 2, 'get_video_segments': 2}
 - Step: allocation: ad_181@scope_227: +$150 (stopped by budget); $0 left; ad_117@scope_227: no room (budget exhausted)
@@ -3210,7 +3255,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_490: PASS
 
 - Decision: ad_75@scope_317, ad_76@scope_318; $41 of $204 unallocated; 3 options evaluated.
-- Judge: 4/5 (Creative recommendation for ad_75 attributes the West Midlands ad's higher booking-to-attendance share (51.72% vs 46.0%) to its copy/CTA, but the two ads differ in multiple elements (copy, CTA, and media), so crediting the headline/booking cue alone is not a clean single-element comparison.; Creative recommendation for ad_76 proposes adding a reminder/confirmation step to cut no-shows, but no evidence in the data supports that this change would reduce the no-show rate; it is speculative.)
+- Judge: 4/5 (Creative recommendation for ad_75 attributes the London ad's lower booking-to-attendance (46.0% vs 51.72%) to the booking cue/CTA, but the two ads differ in multiple elements (copy, CTA, imagery), so the comparison does not isolate the cue alone.; Creative recommendation for ad_76 proposes adding a reminder/confirmation step to cut no-shows, but no evidence in the data supports that this change would reduce the no-show rate.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_75@scope_317: +$85 (stopped by ad cap); $119 left; ad_76@scope_318: +$78 (stopped by scope room); $41 left
@@ -3339,14 +3384,14 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_11@scope_980: +$62 (stopped by scope room); $63 left; ad_09@scope_980: no room (scope room exhausted); ad_11@scope_981: +$35 (stopped by scope room); $28 left
 
-### case_513: WARN
+### case_513: PASS
 
 - Decision: nothing funded; $135 of $135 unallocated; 2 options evaluated.
-- Judge: 2/5 (Misattributes the creative: the plan calls ad_101 the 'matcha two-cup card' and ad_102 the 'oolong single-cup card', but computed creatives show ad_101 has 2 cups (matcha layer) and ad_102 has 1 cup (milk tea/cocoa, no matcha). The exclusion reason is identical for both ads ('Single-serve oolong artwork is excluded'), so the plan's claim that ad_101 is the matcha two-cup card that should be preserved is not supported by the creative data.; The plan says ad_101 'would fail with one more event at 9.2%' — computed gives rate_if_one_more_event_pct 9.2 for ad_101, but also additional_events_before_fail -4, meaning it is already over; the 'one more event' framing is misleading though the 9.2 figure itself is supported.)
-- Reasons: J judge score 2/5
-- Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
+- Judge: 3/5 (Did not explicitly identify which inventory-approved product-card image matches the LA placement (the two-cup green-topped matcha card, ad_101, is the one whose artwork matches the in-force rule; ad_102's single-cup Da Hong Pao image does not); States the latest closed cancellation cohort rate 'cannot be reported because no closed cohort rows were supplied,' but the data provides confirmed closed cohort results (ad_101: 31 of 348 = 8.91%; ad_102: 18 of 306 = 5.88%), so this claim is weakly supported/incorrect; Says ad_101 'would fail with even one more cancellation (9.2%)' — the computed rate_if_one_more_event is 9.2%, but the cohort already fails at 8.91%, so framing it as a future failure is misleading)
+- Reasons: all evidence, reasoning and decision checks passed.
+- Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 3}
 - Step: allocation: none
-- Step: excluded: ad_101@scope_1323 (request rule: Single-serve oolong artwork is excluded from this placement.); ad_102@scope_1323 (request rule: Single-serve oolong artwork is excluded from this placement.)
+- Step: excluded: ad_101@scope_1323 (paid_pickup_cancellation_rate 8.91% misses the <= 8% limit); ad_102@scope_1323 (not allowed: ad-limit_659 placement rule not met)
 
 ### case_514: PASS
 
@@ -3509,7 +3554,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_536: PASS
 
 - Decision: ad_204@scope_1333; $0 of $140 unallocated; 2 options evaluated.
-- Judge: 4/5 (The question asks to compare the video viewers received with the current account clearance; the plan reports the secondary misrouting clearance (0 of 275) but does not explicitly compare viewer/engagement figures (impressions, clicks, CTR, interaction rate) between the two videos.; The follow-up A/B is described as testing 'Sign Up' vs 'Learn More' CTA, but the question requires keeping the CTA fixed wherever it is not the single proposed change; the plan does keep CTA as the single change, which is acceptable, though the rationale that the other arm's $7.87 is 'worth isolating' conflates the whole-ad result with a CTA effect.; The creative recommendation citing video-segment_586 (0.61 CTA per 100 starts, 78.49% retention) as 'the best CTA rate' is supported by the segment data, but the claim that it is the strongest CTA response is only true within the funded video's window, which the plan does state.)
+- Judge: 4/5 (The question asks to 'compare the video viewers received' — the plan does not explicitly compare viewer/engagement metrics (impressions, clicks, CTR, interaction rate, or segment retention/CTA rates) between the two videos; it only compares cost per outcome and secondary rates.; The creative recommendation citing video-segment_586 (00:21.9–00:23.4, 0.61 CTA per 100 starts, 78.49% retention) as 'the best CTA rate in the funded video's played window' is supported by the segment data, but the recommendation to 'keep the current edit' is a creative judgment not tied to a controlled comparison — acceptable as a keep recommendation, though weakly framed.; The proposed follow-up varies CTA only ('Learn More' vs 'Sign Up'), which is a valid single-element isolation, but the rationale 'the other arm used Sign Up and settled at $7.87' conflates the whole-ad difference with the CTA effect; the plan does acknowledge the completed test cannot credit a single element, so this is a minor tension rather than an error.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 4, 'get_ab_test': 1, 'get_delivery': 2, 'get_video_segments': 2}
 - Step: allocation: ad_204@scope_1333: +$140 (stopped by budget); $0 left
@@ -3543,7 +3588,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_541: PASS
 
 - Decision: ad_139@scope_250; $0 of $130 unallocated; 2 options evaluated.
-- Judge: 4/5 (The rationale says the treatment arm's pooled $3.55 comes from adding delivery_713 from scope_252, but the provided data only names delivery_712 in the clean pool and never identifies delivery_713 or its scope; the scope_252 ineligibility is supported, but the specific delivery id is not in the evidence.; The rationale states the retry roster cannot be joined to first-install subjects; the comparison finding asserts an 'unlinked retry roster' but no retry-roster data appears in the provided facts, so this is weakly supported.)
+- Judge: 5/5
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 3, 'query_performance': 1, 'get_ab_test': 2, 'inspect_creative': 2, 'get_delivery': 1}
 - Step: allocation: ad_139@scope_250: +$130 (stopped by budget); $0 left; ad_187@scope_250: no room (budget exhausted)
@@ -3582,11 +3627,11 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 - Step: allocation: ad_98@scope_608: +$65 (stopped by ad cap); $65 left
 - Step: excluded: ad_97@scope_608 (primary result pending at the cutoff)
 
-### case_546: PASS
+### case_546: WARN
 
 - Decision: ad_29@scope_1008, ad_29@scope_1009; $38 of $145 unallocated; 3 options evaluated.
-- Judge: 4/5 (Rationale says the video 'wins on cost per qualifying household' in Houston at $7.42 versus $5.67 for the image version, but the image version (ad_28) was only measured in Dallas–Fort Worth (scope_1008); there is no Houston image comparison, so the Houston 'win' is not a like-for-like comparison.; Rationale says 'both markets' spend caps are used up, but the $38 unallocated is because scope room is exhausted (Dallas–Fort Worth $72 cap, Houston $35 cap), which is consistent; however the phrasing 'both markets' spend caps' conflates ad-level and scope-level caps — minor.)
-- Reasons: all evidence, reasoning and decision checks passed.
+- Judge: 2/5 (The rationale misattributes the deck's credit: it says 'ad_28 in Dallas–Fort Worth: planning deck credited 88; 64 of those 88 (72.73%) are settled qualifying outcomes,' but the deck credit fact belongs to ad_28, while the funded creative is ad_29 — the credit claim is attached to the wrong variant relative to the funding decision.; The rationale states 'both markets' spend caps are used up' as the reason for $38 unallocated, but the allocation steps show ad_29@scope_1008 stopped by scope room ($73 left) and ad_29@scope_1009 stopped by scope room ($38 left); the unallocated amount is $38, not explained by both caps being exhausted in the way described.)
+- Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_29@scope_1008: +$72 (stopped by scope room); $73 left; ad_28@scope_1008: no room (scope room exhausted); ad_29@scope_1009: +$35 (stopped by scope room); $38 left
 
@@ -3845,11 +3890,11 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 4, 'query_performance': 1, 'get_delivery': 1, 'inspect_creative': 2}
 - Step: allocation: ad_72@scope_1347: +$150 (stopped by budget); $0 left; ad_71@scope_1348: no room (budget exhausted)
 
-### case_584: PASS
+### case_584: WARN
 
 - Decision: ad_42@scope_1033, ad_42@scope_1034; $45 of $160 unallocated; 3 options evaluated.
-- Judge: 3/5 (No explicit statement that the funded version is ad_42 (Quick Share) as the creative credited by the deck — the deck-credit fact actually belongs to ad_41, and the plan does not reconcile this; Does not explicitly confirm the counting rule (one paid and fulfilled order per eligible household, kept through return window) is honored; The rationale says the deck credits the Quick Share version (ad_42), but the evidence shows the planning deck credited 154 outcomes for ad_41 in California (57.14% settled), not ad_42 — this misattributes the deck credit; Claims 'both markets are at their spend caps ($80 California, $35 Texas)' — the $35 is the Texas scope room, not a stated cap; wording conflates scope room with caps)
-- Reasons: all evidence, reasoning and decision checks passed.
+- Judge: 2/5 (The rationale misattributes the deck credit: it says 'ad_41 in California: planning deck credited 154; 88 of those 154 (57.14%) are settled qualifying outcomes,' but the deck_credit_fact shows the 154 credited outcomes belong to ad_42 in California (154 retained orders, 22.38% of 688 placed), while ad_41 has only 88 retained orders. The 57.14% figure is ad_41's 88/154 ratio, not a credit to ad_41.; The rationale claims '$45 stays unallocated because both markets are at their spend caps ($80 California, $35 Texas),' but the allocation_steps show $45 remains because scope room was exhausted, and the client's note asked to use available room where delivery-level results support it; the framing that both markets are 'at their spend caps' conflates scope room with the client's $160 budget and is misleading.)
+- Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_42@scope_1033: +$80 (stopped by scope room); $80 left; ad_41@scope_1033: no room (scope room exhausted); ad_42@scope_1034: +$35 (stopped by scope room); $45 left
 
@@ -3956,9 +4001,9 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_598: PASS
 
 - Decision: ad_33@scope_303, ad_34@scope_304; $65 of $207 unallocated; 3 options evaluated.
-- Judge: 4/5 (Rationale states the Mumbai cap is $60.00 'not the $106.00 scope cap' — the $106.00 is the scope cap for scope_303, which is consistent, but the phrasing could be clearer; not an error.; The comparison and creative recommendations are supported by computed creatives (ad_153 shares ad_33's media and adds the compatibility headline), and the $56.00 test cost ($20+$20+$16) with $9.00 spare is consistent with the $65.00 balance.)
+- Judge: 5/5
 - Reasons: all evidence, reasoning and decision checks passed.
-- Step: tools: {'get_brief': 1, 'get_case_scopes': 2, 'get_ad_limits': 4, 'query_performance': 1, 'inspect_creative': 4, 'get_delivery': 3, 'get_video_segments': 3, 'get_ab_test': 1, 'calc': 2}
+- Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 3}
 - Step: allocation: ad_33@scope_303: +$60 (stopped by ad cap); $147 left; ad_34@scope_304: +$82 (stopped by scope room); $65 left
 - Step: excluded: ad_34@scope_303 (eligible_case_return_rate 12.73% misses the <= 10% limit)
 
@@ -4075,7 +4120,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_612: PASS
 
 - Decision: ad_197@scope_1371; $0 of $145 unallocated; 2 options evaluated.
-- Judge: 4/5 (The follow-up test's held-fixed list omits the CTA being the single change while also listing 'CTA' as fixed in the question's constraint — the plan does keep CTA as the varied element, but the question asked to keep CTA fixed 'wherever it is not the single proposed change'; this is handled, though the plan does not explicitly restate the seven-day transfer window as the qualifying rule beyond the rationale; Minor: the rationale says 'Houston gets nothing because it is not eligible and has no spend limit' — Houston is ineligible (eligible:0) but the 'no spend limit' phrasing is not directly evidenced in the provided facts; Minor: the third creative recommendation ties the CTA-only test to the price-shot segment (video-segment_538) as the reason, but the segment data shows CTA clicks per 100 starts, not that the price shot is where the CTA test should live; the causal link is weakly supported)
+- Judge: 4/5 (The follow-up test's held-fixed list omits the CTA as a fixed element (the CTA is the single proposed change, so this is arguably correct, but the question's 'keep ... CTA fixed wherever they are not the single proposed change' is only implicitly handled); The qualifying-outcome rule (four lines active + transfers within seven days of click) is stated in the question but not explicitly restated as the applied definition in the rationale; The third creative recommendation is labeled as a follow-up test change but is attached to video-segment_538 and framed around the price shot; the proposed change (CTA text only) is consistent, but the 'reason' ties the CTA isolation to the price shot's CTA clicks, which is a weak/indirect support rather than a clean single-element comparison; The comparisons entry notes a 'presentation difference' flagged by the handoff, which is not clearly evidenced in the provided records; this is a mild unsupported qualifier)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 4, 'get_ab_test': 1, 'get_delivery': 2, 'get_video_segments': 2}
 - Step: allocation: ad_197@scope_1371: +$145 (stopped by budget); $0 left
@@ -4176,7 +4221,7 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_627: PASS
 
 - Decision: ad_203@scope_1377; $0 of $130 unallocated; 2 options evaluated.
-- Judge: 4/5 (The follow-up A/B test is not framed as a single isolated change: the plan proposes moving the Highlights frame earlier AND separately trimming the opening segment, which together alter more than one element and muddy attribution.; The comparison's 'varied' list attributes the arm difference to the played footage, but the two ads also differ in the played window timing; the claim that copy/CTA are identical is supported, yet the finding that the difference is solely the Highlights shot is an inference rather than a controlled single-element change.)
+- Judge: 5/5
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 2, 'get_ad_limits': 3, 'query_performance': 1, 'inspect_creative': 5, 'get_ab_test': 2, 'get_delivery': 4, 'get_video_segments': 4}
 - Step: allocation: ad_203@scope_1377: +$130 (stopped by budget); $0 left
@@ -4269,18 +4314,18 @@ Trace-based checks alone can pass a `--no-llm` baseline that ignores request-spe
 ### case_642: PASS
 
 - Decision: ad_191@scope_1462; $0 of $140 unallocated; 2 options evaluated.
-- Judge: 4/5 (Explicit statement of what evidence would change the decision (e.g., a new report showing more than 2 misroutes, or the pending secondary report arriving before cutoff); The rationale says the option 'can absorb 2 additional misroutes' — this matches computed max_additional_events=2, but the plan does not clearly frame it as the tolerance under the 2% limit; wording is acceptable but slightly ambiguous; The rationale does not explicitly address the 'what evidence would change your decision' part of the question)
+- Judge: 4/5 (The rationale says the Spanish audit is 'still pending (secondary-report_2494, settling 2026-10-26, before the 2026-10-27 deadline)', but the question states the audit handoff already records 0 misroutes among 98 adjudicated checkouts; the pending report is a future secondary report, and the worst-case bound is sourced from the question, not from that pending report. The framing conflates the two.; The comparison finding attributes the cost-per-outcome improvement to the Spanish copy, but the two arms also differ in outcomes (14 vs 28) and the Spanish arm's secondary audit is unresolved; the copy-language attribution is stated more strongly than the evidence supports, though the varied element (copy language) is correctly identified.)
 - Reasons: all evidence, reasoning and decision checks passed.
-- Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'get_ab_test': 1, 'inspect_creative': 2}
+- Step: tools: {'get_brief': 1, 'get_case_scopes': 2, 'get_ad_limits': 3, 'query_performance': 1, 'get_ab_test': 2, 'inspect_creative': 2, 'get_delivery': 1}
 - Step: D4 ('ad_191', 'scope_1462'): pending secondary funded on the client's stated bound (recomputed)
 - Step: allocation: ad_191@scope_1462: +$140 (stopped by budget); $0 left; ad_107@scope_1462: no room (budget exhausted)
 
-### case_643: WARN
+### case_643: PASS
 
 - Decision: ad_107@scope_1464; $0 of $140 unallocated; 2 options evaluated.
-- Judge: 2/5 (The plan funds ad_107, which is the English-language ad in scope_1464, but the question asks to commit today's budget for the Spanish variant of the US Eastern Payment Link rollout; the Spanish delivery is ad_191@scope_1464, and the plan does not commit to it (it is excluded as pending).; The plan states the Spanish variant's best-case rate is 1.0% and worst-case is 3.0%; the computed data does not provide these Spanish best/worst-case rates (ad_191 secondary is null/pending), so these figures are unsupported.)
-- Reasons: J judge score 2/5
-- Step: tools: {'get_brief': 1, 'get_case_scopes': 2, 'get_ad_limits': 3, 'query_performance': 1, 'get_ab_test': 1, 'get_delivery': 2, 'inspect_creative': 2}
+- Judge: 4/5 (The rationale attributes the 0.99% (1 of 101) misrouting rate to the English control ad_107, but the question states both arms used the same video and the audit in question is for the Spanish delivery; the 1-of-101 figure is the funded option's confirmed secondary, which is fine, but calling it the English control's rate is a slight mislabeling.; The comparison finding claims the outcome difference is attributable to the Spanish copy because only copy language changed, yet the Spanish arm's routing audit is pending and its secondary bound fails; attributing the outcome difference to copy alone is weakly supported given the pending audit and the fact that the Spanish arm is not fundable.)
+- Reasons: all evidence, reasoning and decision checks passed.
+- Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'get_ab_test': 1, 'get_delivery': 1, 'inspect_creative': 2}
 - Step: allocation: ad_107@scope_1464: +$140 (stopped by budget); $0 left
-- Step: excluded: ad_191@scope_1464 (live_mode_misrouting_rate pending at the cutoff)
+- Step: excluded: ad_191@scope_1464 (live_mode_misrouting_rate pending: the worst-case rate 3% misses the <= 2% limit)
 

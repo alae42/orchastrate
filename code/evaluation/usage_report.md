@@ -1,6 +1,6 @@
 # Token usage and cost report
 
-Run: `20261213T020511Z-scored` (llm mode), 500 requests, the run that wrote the submitted `output.csv`.
+Run: `20261213T082550Z-scored` (llm mode), 500 requests, the run that wrote the submitted `output.csv`.
 Prices (USD per 1M tokens, `llm/prices.json`) from the providers' official pricing pages, checked 2026-12-12:
 
 - deepseek deepseek-flash: input 0.3, cached input 0.006, output 1.2 (peak rate)
@@ -16,26 +16,26 @@ Free-tier calls cost nothing; Gemini calls are priced here at the paid rate. Thi
 
 | Provider | Model | Role | Calls | Input tokens | of which cached | Output tokens | Total tokens | Full cost (USD) |
 |---|---|---|---|---|---|---|---|---|
-| deepseek | deepseek-flash | gate | 110 | 233,689 | 117,248 | 51,810 | 285,499 | 0.0489 |
-| deepseek | deepseek-flash | narrative | 693 | 4,618,115 | 2,285,696 | 484,857 | 5,102,972 | 0.6476 |
-| deepseek | deepseek-flash | spec | 502 | 1,668,515 | 1,042,816 | 2,781,880 | 4,450,395 | 1.7661 |
-| **Total** | | | **1,305** | **6,520,319** | **3,445,760** | **3,318,547** | **9,838,866** | **2.4626** |
+| deepseek | deepseek-flash | gate | 111 | 235,260 | 118,016 | 52,029 | 287,289 | 0.0492 |
+| deepseek | deepseek-flash | narrative | 732 | 4,875,528 | 2,340,608 | 533,000 | 5,408,528 | 0.7071 |
+| deepseek | deepseek-flash | spec | 501 | 1,664,129 | 1,039,616 | 2,780,365 | 4,444,494 | 1.7650 |
+| **Total** | | | **1,344** | **6,774,917** | **3,498,240** | **3,365,394** | **10,140,311** | **2.5213** |
 
 Per request (divided by the number of requests in the run):
 
-- Model calls: 2.61
-- Input tokens: 13,041; output tokens: 6,637; total tokens: 19,678
-- Estimated full cost: $0.00493 per request; $2.4626 for the run ($2.4341 from cached `--fresh` responses + $0.0286 new calls in this run)
-- Responses served from the local cache: 1268 (0 for a `--fresh` run)
+- Model calls: 2.69
+- Input tokens: 13,550; output tokens: 6,731; total tokens: 20,281
+- Estimated full cost: $0.00504 per request; $2.5213 for the run ($2.5197 from cached `--fresh` responses + $0.0016 new calls in this run)
+- Responses served from the local cache: 1342 (0 for a `--fresh` run)
 
-1268 of 1305 responses came from the local response cache, filled by an earlier `--fresh` run of the same pipeline whose prompts were unchanged. Every table above and below reports each call's full generation cost ($2.4626 for the agent run, $0.00493 per request; new incremental spend in this cached re-run was $0.0286).
+1342 of 1344 responses came from the local response cache, filled by an earlier `--fresh` run of the same pipeline whose prompts were unchanged. Every table above and below reports each call's full generation cost ($2.5213 for the agent run, $0.00504 per request; new incremental spend in this cached re-run was $0.0016).
 
 By provider and model:
 
 | Provider | Model | Calls | Input tokens | of which cached | Output tokens | Total tokens | Full cost (USD) |
 |---|---|---|---|---|---|---|---|
-| deepseek | deepseek-flash | 1,305 | 6,520,319 | 3,445,760 | 3,318,547 | 9,838,866 | 2.4626 |
-| **Total** | | **1,305** | **6,520,319** | **3,445,760** | **3,318,547** | **9,838,866** | **2.4626** |
+| deepseek | deepseek-flash | 1,344 | 6,774,917 | 3,498,240 | 3,365,394 | 10,140,311 | 2.5212 |
+| **Total** | | **1,344** | **6,774,917** | **3,498,240** | **3,365,394** | **10,140,311** | **2.5212** |
 
 ## One-time media passes (cached in `cache/creatives.json` and `cache/rule_checks.json`)
 
@@ -53,23 +53,25 @@ By provider and model:
 | gemini | gemini-4-hydrogen | describe_video | 8 | 23,392 | 0 | 24,568 | 47,960 | 0.2193 |
 | **Total** | | | **265** | **679,154** | **61,056** | **169,711** | **848,865** | **0.7113** |
 
-Run once (88 media descriptions, 177 rule-check calls); cached and reused by every request.
+Logged across all passes: 88 media descriptions (88 active, 0 superseded) and 177 rule-check calls (48 active in `rule_checks.json`, 129 superseded/abandoned across earlier passes); active results are cached and reused by every request.
 
 ## Evaluator LLM judge (not part of producing output.csv)
 
 | Provider | Model | Role | Calls | Input tokens | of which cached | Output tokens | Total tokens | Full cost (USD) |
 |---|---|---|---|---|---|---|---|---|
-| deepseek | deepseek-flash | judge | 500 | 1,408,693 | 227,200 | 56,258 | 1,464,951 | 0.2117 |
-| **Total** | | | **500** | **1,408,693** | **227,200** | **56,258** | **1,464,951** | **0.2117** |
+| deepseek | deepseek-flash | judge | 500 | 1,409,910 | 274,048 | 54,867 | 1,464,777 | 0.2041 |
+| **Total** | | | **500** | **1,409,910** | **274,048** | **54,867** | **1,464,777** | **0.2041** |
+
+Judge cache hits: 437 of 500 calls served from cache ($0.1802 cached + $0.0239 live = $0.2041 full cost).
 
 ## Overall
 
 | Provider | Model | Calls | Input tokens | of which cached | Output tokens | Total tokens | Full cost (USD) |
 |---|---|---|---|---|---|---|---|
-| deepseek | deepseek-flash | 1,901 | 8,111,688 | 3,734,016 | 3,445,689 | 11,557,377 | 2.7353 |
+| deepseek | deepseek-flash | 1,940 | 8,367,503 | 3,833,344 | 3,491,145 | 11,858,648 | 2.7863 |
 | gemini | gemini-3.5-flash-lite | 129 | 424,313 | 0 | 36,270 | 460,583 | 0.2180 |
 | gemini | gemini-3.6-flash | 18 | 28,792 | 0 | 23,902 | 52,694 | 0.1112 |
 | gemini | gemini-3.8-flash | 8 | 10,831 | 0 | 6,854 | 17,685 | 0.0338 |
 | gemini | gemini-4-hydrogen | 14 | 32,542 | 0 | 31,801 | 64,343 | 0.2873 |
-| **Total** | | **2,070** | **8,608,166** | **3,734,016** | **3,544,516** | **12,152,682** | **3.3856** |
+| **Total** | | **2,109** | **8,863,981** | **3,833,344** | **3,589,972** | **12,453,953** | **3.4366** |
 

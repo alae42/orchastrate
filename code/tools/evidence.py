@@ -28,12 +28,7 @@ def days_between(a: str, b: str) -> int:
 
 
 def fmt_money(x: float | int | None) -> str:
-    if x is None:
-        return "n/a"
-    x = float(x)
-    if x.is_integer():
-        return f"${int(x):,}"
-    return f"${x:,.2f}"
+    return "n/a" if x is None else f"${fmt_num(x)}"
 
 
 def fmt_num(x: float | int | None) -> str:

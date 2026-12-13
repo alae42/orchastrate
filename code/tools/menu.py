@@ -18,6 +18,7 @@ from fractions import Fraction
 from typing import Any
 
 from data.loader import id_num
+from tools.metrics import compare_rate
 
 INF = float("inf")
 
@@ -34,15 +35,7 @@ def _frac(x: float | int) -> Fraction:
 def _meets_exact(events: float, base: float, operator: str, limit_pct: float) -> bool:
     if base <= 0:
         return False
-    rate = _frac(events) * 100 / _frac(base)
-    lim = _frac(limit_pct)
-    if operator == ">=":
-        return rate >= lim
-    if operator == ">":
-        return rate > lim
-    if operator == "<":
-        return rate < lim
-    return rate <= lim
+    return compare_rate(_frac(events) * 100 / _frac(base), operator, limit_pct)
 
 
 def _fmt_rate(events: float, base: float) -> str:
@@ -111,27 +104,15 @@ def _menu_option_usable(item: dict, res, cons, op: str, limit_pct: float, combin
     return None
 
 
-def _evaluate_selection(
+def _accumulate_selection(
     counts: list[int],
     menu: list[dict],
-    req: dict,
-    res,
-    cons,
+    objective: str,
     econ: dict[tuple[str, str], tuple[float | None, float]],
-    combined: bool,
-    scope_limit_pct: float | None,
-) -> tuple[bool, str, dict[str, Any]]:
-    """Check feasibility and compute objective metrics for a candidate multiplicity vector."""
-    objective = req["objective"]
-    op = req.get("secondary_operator") or "<="
-    limit_pct = req.get("secondary_limit_pct")
+) -> dict[str, Any]:
+    """Sum spend, outcomes, secondary counts, and net value across the chosen menu counts."""
     chosen_names = [menu[i]["name"] for i, c in enumerate(counts) for _ in range(c)]
-    label = " + ".join(chosen_names)
-
-    total_amount = 0.0
-    total_outcomes = 0.0
-    total_events = 0.0
-    total_base = 0.0
+    total_amount = total_outcomes = total_events = total_base = 0.0
     per_key_amt: dict[tuple[str, str], float] = defaultdict(float)
     per_scope_amt: dict[str, float] = defaultdict(float)
     per_scope_sec: dict[str, list[float]] = defaultdict(lambda: [0.0, 0.0])
@@ -184,7 +165,7 @@ def _evaluate_selection(
         net_exact -= _frac(total_amount)
 
     info = {
-        "label": label,
+        "label": " + ".join(chosen_names),
         "names": tuple(chosen_names),
         "count": sum(counts),
         "total_amount": total_amount,
@@ -193,80 +174,107 @@ def _evaluate_selection(
         "total_base": total_base,
         "per_key_amt": dict(per_key_amt),
         "per_key_proj": per_key_proj,
+        "per_scope_amt": dict(per_scope_amt),
         "per_scope_sec": {s: tuple(v) for s, v in per_scope_sec.items()},
         "net_exact": net_exact,
+        "missing_uv": missing_uv,
     }
+    return info
 
+
+def _check_selection_feasible(
+    info: dict[str, Any],
+    res,
+    cons,
+    req: dict,
+    combined: bool,
+    scope_limit_pct: float | None,
+) -> str | None:
+    """Return a rejection reason if `info` violates any budget/cap/secondary constraint, else None."""
+    label = info["label"]
+    total_amount = info["total_amount"]
     if total_amount > res.budget + 1e-9:
-        return False, f"{label}: rejected (spend ${total_amount:g} exceeds budget ${res.budget:g})", info
+        return f"{label}: rejected (spend ${total_amount:g} exceeds budget ${res.budget:g})"
 
+    per_key_amt = info["per_key_amt"]
     for key, amt in per_key_amt.items():
         cap = res.caps[key].effective
         if amt > cap + 1e-9:
-            return False, f"{label}: rejected ({key[0]}@{key[1]} ${amt:g} exceeds cap ${cap:g})", info
+            return f"{label}: rejected ({key[0]}@{key[1]} ${amt:g} exceeds cap ${cap:g})"
 
     scope_caps: dict[str, float] = {}
     for key in per_key_amt:
         sc = res.caps[key].scope_cap
         if sc is not None:
             scope_caps[key[1]] = min(scope_caps.get(key[1], INF), sc)
-    for sid, amt in per_scope_amt.items():
+    for sid, amt in info["per_scope_amt"].items():
         if sid in scope_caps and amt > scope_caps[sid] + 1e-9:
-            return False, f"{label}: rejected (scope {sid} ${amt:g} exceeds scope cap ${scope_caps[sid]:g})", info
+            return f"{label}: rejected (scope {sid} ${amt:g} exceeds scope cap ${scope_caps[sid]:g})"
 
     for gi, g in enumerate(getattr(cons, "groups", None) or []):
         g_spent = sum(amt for k, amt in per_key_amt.items() if k in g["members"])
         if g_spent > float(g["amount"]) + 1e-9:
             gname = g.get("name") or str(gi)
-            return False, f"{label}: rejected (shared cap {gname} ${float(g['amount']):g} exceeded at ${g_spent:g})", info
+            return f"{label}: rejected (shared cap {gname} ${float(g['amount']):g} exceeded at ${g_spent:g})"
 
-    if combined and total_base > 0 and limit_pct is not None:
-        if not _meets_exact(total_events, total_base, op, limit_pct):
-            return (
-                False,
-                f"{label}: rejected (combined secondary {_fmt_rate(total_events, total_base)} misses {op} {limit_pct:g}%)",
-                info,
-            )
+    op = req.get("secondary_operator") or "<="
+    limit_pct = req.get("secondary_limit_pct")
+    if combined and info["total_base"] > 0 and limit_pct is not None:
+        if not _meets_exact(info["total_events"], info["total_base"], op, limit_pct):
+            return (f"{label}: rejected (combined secondary "
+                    f"{_fmt_rate(info['total_events'], info['total_base'])} misses {op} {limit_pct:g}%)")
 
     if scope_limit_pct is not None:
-        for sid in sorted(per_scope_sec, key=id_num):
-            ev, bs = per_scope_sec[sid]
+        for sid in sorted(info["per_scope_sec"], key=id_num):
+            ev, bs = info["per_scope_sec"][sid]
             if bs > 0 and not _meets_exact(ev, bs, op, scope_limit_pct):
-                return (
-                    False,
-                    f"{label}: rejected (scope {sid} secondary {_fmt_rate(ev, bs)} misses per-scope {op} {scope_limit_pct:g}%)",
-                    info,
-                )
+                return (f"{label}: rejected (scope {sid} secondary "
+                        f"{_fmt_rate(ev, bs)} misses per-scope {op} {scope_limit_pct:g}%)")
 
-    if objective == "net_value":
-        if missing_uv:
-            return False, f"{label}: rejected (missing unit value for net_value calculation)", info
-        if net_exact <= 0:
-            return False, f"{label}: rejected (projected net value ${float(net_exact):.2f} is not positive)", info
-    else:
-        if total_outcomes <= 0:
-            return False, f"{label}: rejected (projected outcomes {_num(total_outcomes)} <= 0)", info
+    if req["objective"] == "net_value":
+        if info["missing_uv"]:
+            return f"{label}: rejected (missing unit value for net_value calculation)"
+        if info["net_exact"] <= 0:
+            return f"{label}: rejected (projected net value ${float(info['net_exact']):.2f} is not positive)"
+    elif info["total_outcomes"] <= 0:
+        return f"{label}: rejected (projected outcomes {_num(info['total_outcomes'])} <= 0)"
+    return None
 
-    # Build exact ranking tuple (smaller wins)
-    tot_amt_f = _frac(total_amount)
-    tot_out_f = _frac(total_outcomes)
-    if objective == "max_confirmed_outcomes":
-        rank = (-tot_out_f, tot_amt_f, info["count"], info["names"])
-        obj_txt = f"{_num(total_outcomes)} outcomes"
-    elif objective == "cost_per_outcome":
+
+def _rank_selection(info: dict[str, Any], objective: str) -> tuple[tuple, str]:
+    tot_amt_f = _frac(info["total_amount"])
+    tot_out_f = _frac(info["total_outcomes"])
+    if objective == "cost_per_outcome":
         cpo_f = tot_amt_f / tot_out_f
-        rank = (cpo_f, -tot_out_f, tot_amt_f, info["count"], info["names"])
-        obj_txt = f"${float(cpo_f):.2f}/outcome ({_num(total_outcomes)} outcomes)"
-    elif objective == "net_value":
-        rank = (-net_exact, tot_amt_f, info["count"], info["names"])
-        obj_txt = f"net value ${float(net_exact):.2f} ({_num(total_outcomes)} outcomes)"
-    else:
-        rank = (-tot_out_f, tot_amt_f, info["count"], info["names"])
-        obj_txt = f"{_num(total_outcomes)} outcomes"
+        return (cpo_f, -tot_out_f, tot_amt_f, info["count"], info["names"]), (
+            f"${float(cpo_f):.2f}/outcome ({_num(info['total_outcomes'])} outcomes)"
+        )
+    if objective == "net_value":
+        net_exact = info["net_exact"]
+        return (-net_exact, tot_amt_f, info["count"], info["names"]), (
+            f"net value ${float(net_exact):.2f} ({_num(info['total_outcomes'])} outcomes)"
+        )
+    return (-tot_out_f, tot_amt_f, info["count"], info["names"]), f"{_num(info['total_outcomes'])} outcomes"
 
-    info["rank"] = rank
-    sec_txt = f", secondary {_fmt_rate(total_events, total_base)}" if total_base > 0 else ""
-    return True, f"{label}: feasible (${_num(total_amount)}, {obj_txt}{sec_txt})", info
+
+def _evaluate_selection(
+    counts: list[int],
+    menu: list[dict],
+    req: dict,
+    res,
+    cons,
+    econ: dict[tuple[str, str], tuple[float | None, float]],
+    combined: bool,
+    scope_limit_pct: float | None,
+) -> tuple[bool, str, dict[str, Any]]:
+    """Check feasibility and compute objective metrics for a candidate multiplicity vector."""
+    info = _accumulate_selection(counts, menu, req["objective"], econ)
+    fail_msg = _check_selection_feasible(info, res, cons, req, combined, scope_limit_pct)
+    if fail_msg:
+        return False, fail_msg, info
+    info["rank"], obj_txt = _rank_selection(info, req["objective"])
+    sec_txt = f", secondary {_fmt_rate(info['total_events'], info['total_base'])}" if info["total_base"] > 0 else ""
+    return True, f"{info['label']}: feasible (${_num(info['total_amount'])}, {obj_txt}{sec_txt})", info
 
 
 def allocate_menu(req: dict, res, cons) -> None:

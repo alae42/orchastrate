@@ -27,6 +27,10 @@ def assess(option, available_for_test: float, result_needed_by: str | None = Non
     fee = float(option.one_time_fee_usd or 0)
     if option.total_cost_usd is not None:
         estimated = float(option.total_cost_usd)
+        # When a flat-price slot has no per-arm media cost, models sometimes mirror total_cost_usd
+        # into one_time_fee_usd; don't subtract the slot price as an extra fee in per_arm_affordable.
+        if option.per_arm_media_usd is None and abs(fee - estimated) < 1e-9:
+            fee = 0.0
     elif option.per_arm_media_usd is not None:
         estimated = arms * float(option.per_arm_media_usd) + fee
     else:
@@ -45,18 +49,22 @@ def assess(option, available_for_test: float, result_needed_by: str | None = Non
             out["per_arm_media_usd"] = _money(option.per_arm_media_usd)
         if fee:
             out["one_time_fee_usd"] = _money(fee)
-    if option.needed_per_arm is not None:
-        out["needed_per_arm"] = option.needed_per_arm
+    needed = option.needed_per_arm
+    if (needed is not None and option.available_per_arm is None and option.per_arm_per_day is None
+            and option.per_arm_media_usd is not None and abs(float(needed) - float(option.per_arm_media_usd)) < 1e-9):
+        needed = None
+    if needed is not None:
+        out["needed_per_arm"] = needed
         if option.available_per_arm is not None:
             out["available_per_arm"] = option.available_per_arm
-            out["fits_sample"] = option.needed_per_arm <= option.available_per_arm
+            out["fits_sample"] = needed <= option.available_per_arm
         if option.per_arm_per_day:
-            out["delivery_days"] = math.ceil(option.needed_per_arm / float(option.per_arm_per_day) - 1e-9)
+            out["delivery_days"] = math.ceil(needed / float(option.per_arm_per_day) - 1e-9)
     if option.start_date:
         out["start_date"] = option.start_date
         if option.review_days is not None:
             out["review_days"] = int(option.review_days)
-        if option.needed_per_arm is None or "delivery_days" in out:
+        if needed is None or "delivery_days" in out:
             days = out.get("delivery_days", 0) + int(option.review_days or 0)
             try:
                 start = dt.date.fromisoformat(option.start_date[:10])

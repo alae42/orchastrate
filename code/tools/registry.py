@@ -120,18 +120,12 @@ def get_delivery(ctx: ToolContext, delivery_id: str) -> dict:
                                         "reported_on": op["reported_on"], "measurement_definition": op["measurement_definition"]})
     if operational:
         out["operational_reports"] = operational
-    latest2: dict[str, dict] = {}
-    for r in ctx.ds.secondary_by_delivery.get(delivery_id, []):
-        if not V.visible(r["reported_on"], ctx.as_of):
-            continue
-        prev = latest2.get(r["metric"])
-        if prev is None or (r["reported_on"], id_num(r["report_id"])) > (prev["reported_on"], id_num(prev["report_id"])):
-            latest2[r["metric"]] = r
-    for m, r in sorted(latest2.items()):
+    for r in V.extra_secondary_reports(ctx.ds, delivery_id, None, ctx.as_of):
         rate = round(100 * r["numerator"] / r["denominator"], 2) if r["numerator"] is not None and r["denominator"] else None
         out["secondary_reports"].append({
-            "report_id": r["report_id"], "metric": m, "numerator": r["numerator"], "denominator": r["denominator"],
-            "rate_pct": rate, "window_days": r["window_days"], "status": "pending" if r["numerator"] is None else "confirmed",
+            "report_id": r["report_id"], "metric": r["metric"], "numerator": r["numerator"],
+            "denominator": r["denominator"], "rate_pct": rate, "window_days": r["window_days"],
+            "status": "pending" if r["numerator"] is None else "confirmed",
             "reported_on": r["reported_on"], "settles_on": r["settles_on"]})
     return out
 
@@ -189,13 +183,11 @@ def get_ab_test(ctx: ToolContext, comparison_id: str) -> dict:
 
 def _pool(dels: list[dict], req: dict) -> dict:
     spend = round(sum(float(x["spend_usd"] or 0) for x in dels), 2)
-    out_st = "confirmed" if dels and all(x["outcome_status"] == "confirmed" for x in dels) else (
-        "pending" if any(x["outcome_status"] == "pending" for x in dels) else "unavailable")
-    outcomes = sum(int(x["outcomes"]) for x in dels) if out_st == "confirmed" else None
-    sec_st = "confirmed" if dels and all(x["secondary_status"] == "confirmed" for x in dels) else (
-        "pending" if any(x["secondary_status"] == "pending" for x in dels) else "unavailable")
-    num = sum(int(x["secondary_numerator"]) for x in dels) if sec_st == "confirmed" else None
-    den = sum(int(x["secondary_denominator"]) for x in dels) if sec_st == "confirmed" else None
+    out_st = V.aggregate_status([x["outcome_status"] for x in dels])
+    outcomes = sum(int(x["outcomes"]) for x in dels) if out_st == V.CONFIRMED else None
+    sec_st = V.aggregate_status([x["secondary_status"] for x in dels])
+    num = sum(int(x["secondary_numerator"]) for x in dels) if sec_st == V.CONFIRMED else None
+    den = sum(int(x["secondary_denominator"]) for x in dels) if sec_st == V.CONFIRMED else None
     from tools.metrics import meets
     pooled = {"pooled_spend_usd": spend, "pooled_outcomes": outcomes, "outcome_status": out_st,
               "cost_per_outcome": round(spend / outcomes, 2) if outcomes else None,

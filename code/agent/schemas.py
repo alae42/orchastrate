@@ -25,6 +25,23 @@ def _str_items(items) -> list[str]:
     return [str(x) for x in (items if isinstance(items, list) else []) if isinstance(x, (str, int, float)) and str(x)]
 
 
+def _to_float(v, default: float | None = None) -> float | None:
+    if v is None or isinstance(v, bool):
+        return default
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _min_int(v, minimum: int) -> int:
+    try:
+        n = int(v)
+    except (TypeError, ValueError):
+        return minimum
+    return n if n >= minimum else minimum
+
+
 class Referenced(_Base):
     deliveries: list[str] = Field(default_factory=list)
     ads: list[str] = Field(default_factory=list)
@@ -75,11 +92,7 @@ class MenuOption(_Base):
     @field_validator("max_count", mode="before")
     @classmethod
     def _max_count(cls, v):
-        try:
-            v = int(v)
-        except (TypeError, ValueError):
-            return 1
-        return v if v >= 1 else 1
+        return _min_int(v, 1)
 
 
 class Booking(_Base):
@@ -188,16 +201,25 @@ class TestOption(_Base):
     @field_validator("arms", mode="before")
     @classmethod
     def _arms(cls, v):
-        try:
-            v = int(v)
-        except (TypeError, ValueError):
-            return 2
-        return v if v >= 2 else 2
+        return _min_int(v, 2)
 
     @field_validator("one_time_fee_usd", mode="before")
     @classmethod
     def _fee(cls, v):
-        return 0.0 if v is None else v
+        return _to_float(v, 0.0)
+
+    @field_validator("needed_per_arm", "available_per_arm", "review_days", mode="before")
+    @classmethod
+    def _opt_int(cls, v):
+        # Drop a bad optional integer (e.g. a dollar float put into available_per_arm) instead of
+        # letting Pydantic reject the entire TestOption.
+        f = _to_float(v)
+        return int(round(f)) if f is not None and f.is_integer() else None
+
+    @field_validator("per_arm_media_usd", "total_cost_usd", "per_arm_per_day", mode="before")
+    @classmethod
+    def _opt_float(cls, v):
+        return _to_float(v)
 
 
 class TestSpec(_Base):

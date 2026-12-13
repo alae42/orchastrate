@@ -30,6 +30,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Ignore the local LLM response cache (use for the final, reported run).")
     p.add_argument("--check", action="store_true",
                    help="Check configured providers: list models and make one tiny JSON call each.")
+    p.add_argument("--replay-traces", action="store_true",
+                   help="Zero-API deterministic replay from saved traces/*.json through metrics/allocate/validate.")
+    p.add_argument("--explain", metavar="CASE_ID", default=None,
+                   help="Print a 1-screen audit card for CASE_ID from its saved trace.")
     p.add_argument("--workers", type=int, default=None, help="Parallel cases (default MAX_WORKERS or 6).")
     p.add_argument("--quiet", action="store_true", help="Less console output.")
     return p
@@ -40,6 +44,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.check:
         from llm.check import run_check
         return run_check()
+    if args.explain:
+        from agent.runner import explain_case
+        return explain_case(args.explain)
+    if args.replay_traces:
+        from agent.runner import replay_traces
+        return replay_traces(args)
     from agent.runner import run
     return run(args)
 

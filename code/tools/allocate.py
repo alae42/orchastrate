@@ -191,14 +191,72 @@ def _allocate_standard(ds: Dataset, req: dict, res: AllocationResult, cons: Cons
             res.allocations.append({"ad_id": opt.ad_id, "scope_id": opt.scope_id, "amount": amount})
             remaining -= amount
             scope_left[opt.scope_id] -= amount
-            for gi, g in enumerate(cons.groups):
-                if opt.key in g["members"]:
-                    group_left[gi] -= amount
+            _deduct_groups(opt.key, amount, cons.groups, group_left)
             res.binding[opt.key] = bound_by
             res.steps.append(f"{opt.label}: +${amount} (stopped by {bound_by}); ${remaining:g} left")
         else:
             res.binding[opt.key] = bound_by
             res.steps.append(f"{opt.label}: no room ({bound_by} exhausted)")
+
+
+def _deduct_groups(opt_key: tuple[str, str], amount: float, groups: list, group_left: list[float]) -> None:
+    for gi, g in enumerate(groups):
+        if opt_key in g["members"]:
+            group_left[gi] -= amount
+
+
+def _quote_cap_error(caps: OptionCaps, label: str, amount: float) -> str | None:
+    for cap_name, cap_val in (("ad cap", caps.ad_cap), ("scope cap", caps.scope_cap), ("extra cap", caps.extra_cap)):
+        if cap_val is not None and amount > cap_val + 1e-9:
+            return f"{label}: quote ${amount:g} exceeds {cap_name} ${cap_val:g}; skipped"
+    return None
+
+
+def _block_forecast(opt: Option, amount: float, include_net: bool) -> tuple[dict, float | None]:
+    proj = projected_outcomes(opt, amount)
+    fc = {"projected_outcomes": proj, "booking_usd": _num(amount), "status": "projected",
+          "basis": f"floor({amount:g}*{opt.outcomes}/{opt.spend:g})"}
+    net = None
+    if include_net and opt.unit_value is not None:
+        incentive = opt.incentive or 0
+        net = proj * (opt.unit_value - incentive) - amount
+        fc["projected_net_value_usd"] = round(net, 2)
+        fc["basis"] += f"; net = {proj}*({opt.unit_value:g}-{incentive:g})-{amount:g}"
+    return fc, net
+
+
+def _prepare_block_candidates(res: AllocationResult, cons: Constraints, use_net: bool) -> list[tuple]:
+    candidates = []
+    for opt in res.ranked:
+        quote = cons.quotes.get(opt.key)
+        if quote is None:
+            continue
+        amount, source = float(quote[0]), quote[1]
+        caps = res.caps[opt.key]
+        cap_err = _quote_cap_error(caps, opt.label, amount)
+        if cap_err:
+            res.steps.append(cap_err)
+            continue
+        if use_net and opt.unit_value is None:  # no value per outcome in force: its net value is unknown
+            res.steps.append(f"{opt.label}: no value per outcome in force, so its net value is unknown; not booked")
+            continue
+        fc, net = _block_forecast(opt, amount, use_net)
+        score = (net, -opt.cost_per_outcome if opt.cost_per_outcome else 0) if use_net else (
+            fc["projected_outcomes"], -(opt.cost_per_outcome or INF))
+        res.forecasts[opt.key] = fc
+        candidates.append((score, opt, amount, source))
+    candidates.sort(key=lambda c: c[0], reverse=True)
+    return candidates
+
+
+def _forecast_excluded_quotes(res: AllocationResult, cons: Constraints, use_net: bool) -> None:
+    """Projected counts/net value for excluded quoted options (e.g. negative-net reservations), so the
+    narrative can quote exact projections when explaining why a quote was not booked."""
+    for opt, _reason in res.excluded:
+        if opt.key in res.forecasts or opt.key not in cons.quotes or not opt.spend or opt.outcomes is None:
+            continue
+        fc, _ = _block_forecast(opt, float(cons.quotes[opt.key][0]), use_net)
+        res.forecasts[opt.key] = fc
 
 
 def _allocate_blocks(req: dict, res: AllocationResult, cons: Constraints) -> None:
@@ -209,58 +267,8 @@ def _allocate_blocks(req: dict, res: AllocationResult, cons: Constraints) -> Non
     # Rank bookings by the client's stated objective: net value only when the objective is net value
     # (a reservation request with a cost-per-outcome objective is ranked on projected outcomes).
     use_net = req["objective"] == "net_value"
-    candidates = []
-    for opt in res.ranked:
-        quote = cons.quotes.get(opt.key)
-        if quote is None:
-            continue
-        amount, source = float(quote[0]), quote[1]
-        caps = res.caps[opt.key]
-        if opt.scope_id not in scope_left:
-            scope_left[opt.scope_id] = caps.scope_cap if caps.scope_cap is not None else INF
-        if caps.ad_cap is not None and amount > caps.ad_cap + 1e-9:
-            res.steps.append(f"{opt.label}: quote ${amount:g} exceeds ad cap ${caps.ad_cap:g}; skipped")
-            continue
-        if caps.scope_cap is not None and amount > caps.scope_cap + 1e-9:
-            res.steps.append(f"{opt.label}: quote ${amount:g} exceeds scope cap ${caps.scope_cap:g}; skipped")
-            continue
-        if caps.extra_cap is not None and amount > caps.extra_cap + 1e-9:
-            res.steps.append(f"{opt.label}: quote ${amount:g} exceeds extra cap ${caps.extra_cap:g}; skipped")
-            continue
-        proj = projected_outcomes(opt, amount)
-        fc = {"projected_outcomes": proj, "booking_usd": _num(amount), "status": "projected",
-              "basis": f"floor({amount:g}*{opt.outcomes}/{opt.spend:g})"}
-        if use_net:
-            if opt.unit_value is None:  # no value per outcome in force: its net value is unknown
-                res.steps.append(f"{opt.label}: no value per outcome in force, so its net value is unknown; not booked")
-                continue
-            incentive = opt.incentive or 0
-            net = proj * (opt.unit_value - incentive) - amount
-            fc["projected_net_value_usd"] = round(net, 2)
-            fc["basis"] += f"; net = {proj}*({opt.unit_value:g}-{incentive:g})-{amount:g}"
-            score = (net, -opt.cost_per_outcome if opt.cost_per_outcome else 0)
-        else:
-            score = (proj, -(opt.cost_per_outcome or INF))
-        res.forecasts[opt.key] = fc
-        candidates.append((score, opt, amount, source))
-    # Also compute projected counts/net value for excluded quoted options (e.g. negative-net reservations)
-    # so the narrative can quote exact projections when explaining why a quote was not booked.
-    for opt, _reason in res.excluded:
-        if opt.key in res.forecasts or opt.key not in cons.quotes:
-            continue
-        if not opt.spend or opt.outcomes is None:
-            continue
-        amount = float(cons.quotes[opt.key][0])
-        proj = projected_outcomes(opt, amount)
-        fc = {"projected_outcomes": proj, "booking_usd": _num(amount), "status": "projected",
-              "basis": f"floor({amount:g}*{opt.outcomes}/{opt.spend:g})"}
-        if use_net and opt.unit_value is not None:
-            incentive = opt.incentive or 0
-            net = proj * (opt.unit_value - incentive) - amount
-            fc["projected_net_value_usd"] = round(net, 2)
-            fc["basis"] += f"; net = {proj}*({opt.unit_value:g}-{incentive:g})-{amount:g}"
-        res.forecasts[opt.key] = fc
-    candidates.sort(key=lambda c: c[0], reverse=True)
+    candidates = _prepare_block_candidates(res, cons, use_net)
+    _forecast_excluded_quotes(res, cons, use_net)
     booked = 0
     for score, opt, amount, source in candidates:
         if booked >= max_n:
@@ -271,6 +279,8 @@ def _allocate_blocks(req: dict, res: AllocationResult, cons: Constraints) -> Non
         if amount > remaining + 1e-9:
             res.steps.append(f"{opt.label}: quote ${amount:g} does not fit the ${remaining:g} left")
             continue
+        scope_cap = res.caps[opt.key].scope_cap  # the same for every option of a scope
+        scope_left.setdefault(opt.scope_id, scope_cap if scope_cap is not None else INF)
         if amount > scope_left[opt.scope_id] + 1e-9:
             res.steps.append(f"{opt.label}: quote ${amount:g} exceeds remaining scope room ${scope_left[opt.scope_id]:g}")
             continue
@@ -282,13 +292,10 @@ def _allocate_blocks(req: dict, res: AllocationResult, cons: Constraints) -> Non
         if blocked_group is not None:
             res.steps.append(f"{opt.label}: quote ${amount:g} exceeds shared cap {blocked_group}; skipped")
             continue
-        amt = int(amount) if float(amount).is_integer() else round(amount, 2)
-        res.allocations.append({"ad_id": opt.ad_id, "scope_id": opt.scope_id, "amount": amt})
+        res.allocations.append({"ad_id": opt.ad_id, "scope_id": opt.scope_id, "amount": _num(amount)})
         remaining -= amount
         scope_left[opt.scope_id] -= amount
-        for gi, g in enumerate(cons.groups):
-            if opt.key in g["members"]:
-                group_left[gi] -= amount
+        _deduct_groups(opt.key, amount, cons.groups, group_left)
         booked += 1
         res.binding[opt.key] = "signed block"
         res.steps.append(f"{opt.label}: booked the complete ${amount:g} block ({source}); "
