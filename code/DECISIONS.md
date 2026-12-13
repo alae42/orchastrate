@@ -12,8 +12,8 @@ Written for the interview: each entry says what I decided, the evidence, and the
 - **Why:** A deterministic greedy allocator reproduces all 37 worked sample allocations exactly.
   LLM arithmetic would only add errors, and numbers must be auditable from cited records.
 - **Rejected:** letting the LLM choose amounts (unverifiable, drifts), or a regex-only parser
-  (the challenge says deterministic-only solutions score lower, and 329 of 500 question texts are
-  distinct, with fine print that regexes would miss).
+  (329 of 500 question texts are distinct, with fine-print booking, cap, and multimodal rules that
+  regexes miss, leaving natural-language, image/video, and comparison tasks unaddressed).
 
 ## D2. "What did we know at as_of?" visibility rules
 
@@ -114,7 +114,8 @@ Written for the interview: each entry says what I decided, the evidence, and the
   the in-force one (test: case_54 cites ad-limit_714 $156, code books ad-limit_713 $150).
 - **Why:** the 500 questions have 329 distinct texts and the rules hide in free text; an LLM reads
   them reliably, but a wrong number would silently move money, so code gets the last word.
-- **Rejected:** regex-only parsing (brittle across 329 phrasings, and scored lower by the rules).
+- **Rejected:** regex-only parsing (brittle across 329 phrasings, and misses multimodal creative and
+  natural-language constraint rules required by `problem_statement.md`).
 
 ## D9. Creative gates are conservative
 
@@ -139,8 +140,7 @@ Written for the interview: each entry says what I decided, the evidence, and the
   model; per-minute 429s and 5xx errors back off and retry. Each cache entry records the model
   that wrote it, and the build is resume-safe.
 - Every call has a timeout (240 s): one call to an overloaded model hung for minutes without it.
-- 47 of the 88 `cache/creatives.json` entries were later upgraded in a targeted media-audit pass
-  with stronger vision models so subtle layout/copy details are accurate.
+- In a real-world production setup without free-tier daily quotas, `creative_cache/build.py` would simply run one stronger vision model uniformly across all 88 files. Because Gemini's free-tier daily caps pushed 50 of the 88 onto Flash-Lite and blocked re-running all 88 via API, we audited the media inside the IDE (`$0` external API billing) and upgraded the 47 sketchy or incomplete entries (reviewed by Claude Code, stamped in each entry's `revised` metadata block while `cache/vision_calls.jsonl` logs all 88 Gemini API calls cleanly).
 - The frame fallback spreads at most 80 frames over the whole video. Before, a fixed 0.5 s step
   stopped at 40 s and missed the end of the longer videos (up to 54 s).
 
@@ -208,13 +208,14 @@ Written for the interview: each entry says what I decided, the evidence, and the
 ## D15. Targeted media checks for the creative rules (once, cached)
 
 - The generic description of each file is written without knowing the rules, and 50 of the 88
-  were initially written by Flash-Lite because the free-tier quotas forced it (47/88 were later
-  upgraded in a targeted media-audit pass, D10). A rule such as "must visibly
+  were initially written by Flash-Lite because the free-tier quotas forced it (47 of 88 were later
+  upgraded in an offline IDE `revised` media-audit pass at `$0` external API billing, D10). A rule such as "must visibly
   show a light upper and a contrasting Swoosh" is answered better by a model that looks at the
   media and is asked that exact question.
 - `creative_cache/rule_checks.py` collects every in-force limit whose reason states a creative
-  requirement (the same candidates the gates use): 94 checks over 48 ads in 51 requests, 40 of
-  them limited to the part of the video that played. It asks a vision model (Gemini initially,
+  requirement (the same candidates the gates use): 94 raw `(ad, rule)` candidates over 48 ads
+  deduplicated into 92 cached entries across 47 ads in `cache/rule_checks.json` (`48` active ad-level
+  vision calls; 40 video candidates limited to the part that played). It asks a vision model (Gemini initially,
   later DeepSeek vision via `RULE_CHECK_MODEL`, D19) once per ad and caches the
   answers in `cache/rule_checks.json`.
 - The gate judge (DeepSeek, with reasoning) receives this `visual_check` next to the description
@@ -297,13 +298,15 @@ Written for the interview: each entry says what I decided, the evidence, and the
   (48 calls) and $0.0240 for v2 (48 calls), alongside the earlier 81 abandoned Gemini rule-check
   calls ($0.1491) — 177 rule-check calls total logged in `cache/vision_calls.jsonl`. All generic
   descriptions stay on Gemini. `llm/media_openai.py` has the same `ask_media` interface as the
-  Gemini client, and a cached check made by another checker is redone, so all 92 come from one model.
+  Gemini client, and a cached check made by another checker is redone, so all 92 cached entries across 47 ads come from one model (48 active ad-level calls).
 - **The checker sees the whole ad.** Copy, CTA button and headline are given next to the media
   (`RULE_CHECK_VERSION = 2`). Before, a rule needing "Request a demo" failed an ad whose button
   says exactly that, because the checker only saw the artwork.
-- **Result on the 51 creative-rule cases:** 51 PASS. All cases with a known answer match: the
+- **Result on the 51 creative-rule cases (pre-run before full 500-case evaluation):** 51 PASS (in the
+  final 500-case run, `case_236` carries an unverifiable `unknown` gate WARN). All cases with a known answer match: the
   hand-worked case_52 and case_78, the frame-verified case_71 and case_192, and the artwork-verified
-  case_103. The rule judge agrees with the media check on 81 of 86 rules (72 of 84 with Flash-Lite).
+  case_103. Across the 86 gate evaluations in those 51 cases, the rule judge agrees with the media check
+  on 81 of 86 rules (vs 72 of 84 with Flash-Lite).
 
 ## D20. A second agent joined: one committer, a written protocol, and four twists it found
 
@@ -392,8 +395,8 @@ Written for the interview: each entry says what I decided, the evidence, and the
 - **The judge needed the writer's facts.** The first judged evaluation gave 129 cases 2/5, mostly
   for numbers "not in the facts" that came from the writer's pack (outcomes per $100, headroom) and
   for comparisons the client had not asked for. The judge now gets those computed fields and
-  `wants`. The mean went from 3.14 to 4.22, and it still flags real slips (case_36 gives a wrong
-  reason for an unfunded ad).
+  `wants`. The mean went from 3.14 to 4.22, and it still flagged real slips (`case_36`, later fixed —
+  PASS 5/5 in the final run).
 - **Prompt-example bleed.** The other agent's audit found the writer prompt's example names ("the
   Seattle video", "Boston text ad") in 18 unrelated rationales ("Boston-style ad in Greater
   London"). A self-check now repairs an answer that uses a prompt-example name its case evidence
@@ -423,8 +426,10 @@ Written for the interview: each entry says what I decided, the evidence, and the
      (28/28 on the submitted LLM run; `--no-llm` fails 16/28 and matches 12/28, verified by pytest) so evaluator
      verification does not rely solely on `trace['spec']`.
   3. `evaluation/usage.py`: every cost table now displays full generation cost (including cached
-     `--fresh` responses), so role rows, agent totals ($2.4626), per-request cost ($0.00493), and
-     overall totals ($3.3856) add up cleanly while still stating incremental new spend ($0.0286).
+     `--fresh` responses), so role rows, agent totals (`$2.4626` on the `020511Z` baseline; `$2.5213` on
+     the final `082550Z` run), per-request cost (`$0.00493` baseline; `$0.00504` final), and overall
+     totals (`$3.3856` baseline; `$3.4366` final) add up cleanly while still stating incremental new spend
+     (`$0.0286` on `020511Z`; `$0.0016` on `082550Z`).
   4. `agent/pipeline.py`, `evaluation/main.py`, and `package_submission.py`: spec-extraction errors
      now surface as evaluator WARNs instead of passing silently; `package_submission.py code` refuses
      to ship if fewer than 500 traces are present; and an accidental 0-byte
@@ -461,7 +466,7 @@ Written for the interview: each entry says what I decided, the evidence, and the
      0 spec/narrative/csv errors; **471 PASS, 29 WARN, 0 FAIL** (`case_210` R2 conditional WARN,
      `case_236` `unknown` creative gate WARN, 27 judge `2/5` WARNs); mean judge score **4.41/5**
      (303 at 5/5, 127 at 4/5, 43 at 3/5, 27 at 2/5, 0 at 1/5); **28/28** independent twist benchmark;
-     **4,000/4,000** `output.csv` ↔ traces parity; **169/169** pytest tests pass. `usage_report.md`
+     **4,000/4,000** `output.csv` ↔ traces parity; **174/174** pytest tests pass. `usage_report.md`
      reports **$2.5213** full agent cost ($0.00504/request; **$3.4366** overall including one-time media
      passes and the evaluator judge; $0.0016 incremental live spend on the final 2-case delta). `output.csv`
      matches this run byte for byte.

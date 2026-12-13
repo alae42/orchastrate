@@ -15,7 +15,6 @@ from __future__ import annotations
 import csv
 import re
 import statistics
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import config
@@ -36,6 +35,7 @@ MECHANISMS = (
     ("fixed menu", lambda t: bool(_cons(t).get("menu"))),
     ("booking quote (block or reservation)", lambda t: bool(_cons(t).get("quotes"))),
     ("creative gate failed", lambda t: any(g.get("compliant") == "false" for g in t.get("gates") or [])),
+    ("creative gate unverifiable (unknown)", lambda t: any(g.get("compliant") == "unknown" for g in t.get("gates") or [])),
     ("request exclusion", lambda t: bool(_cons(t).get("excluded"))),
     ("shared cap", lambda t: bool(_cons(t).get("groups"))),
     ("pending-secondary bound", lambda t: bool(t.get("secondary_bounds"))),

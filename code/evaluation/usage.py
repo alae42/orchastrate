@@ -74,16 +74,28 @@ def _vision_breakdown(vision: list[dict]) -> dict:
     rc_checks = rc.get("checks") or {}
     active_desc = {(f, m.get("described_at"), m.get("model")) for f, m in cr_files.items() if isinstance(m, dict)}
     active_rc = {(m.get("checked_at"), m.get("checker")) for m in rc_checks.values() if isinstance(m, dict)}
-    out = {"desc_active": 0, "desc_superseded": 0, "rc_active": 0, "rc_superseded": 0}
+    desc_revised = sum(1 for m in cr_files.values() if isinstance(m, dict) and m.get("revised"))
+    rc_ads = len({m.get("ad_id") for m in rc_checks.values() if isinstance(m, dict) and m.get("ad_id")})
+    out = {
+        "desc_active": 0, "desc_superseded": 0, "rc_active": 0, "rc_superseded": 0,
+        "desc_files": len(cr_files), "desc_revised": desc_revised,
+        "rc_entries": len(rc_checks), "rc_ads": rc_ads,
+        "active_cost": 0.0, "superseded_cost": 0.0,
+    }
     for r in vision:
         role = str(r.get("role") or "")
+        cost = _generation_cost(r)
         if role.startswith("describe_"):
             act = (not active_desc) or ((r.get("file"), r.get("ts"), r.get("model")) in active_desc)
             out["desc_active" if act else "desc_superseded"] += 1
+            out["active_cost" if act else "superseded_cost"] += cost
         elif role == "rule_check":
             checker = f"{r.get('provider')}:{r.get('model')}"
             act = (not active_rc) or ((r.get("ts"), checker) in active_rc)
             out["rc_active" if act else "rc_superseded"] += 1
+            out["active_cost" if act else "superseded_cost"] += cost
+    out["active_cost"] = round(out["active_cost"], 4)
+    out["superseded_cost"] = round(out["superseded_cost"], 4)
     return out
 
 
@@ -112,8 +124,10 @@ def write_usage_report(run_id: str) -> Path:
     lines.append("Free-tier calls cost nothing; Gemini calls are priced here at the paid rate. "
                  "Thinking tokens count as output tokens.")
     lines += ["", "## Agent run (per-request roles: spec, creative gate, narrative)", ""]
+    agent_cost = 0.0
     if agent:
         t, tot = _table(agent)
+        agent_cost = tot["cost"]
         live_r, total_r, first_r = tot["live_cost"], tot["cost"], tot["cached_cost"]
         lines += t
         lines += ["", "Per request (divided by the number of requests in the run):", "",
@@ -128,14 +142,19 @@ def write_usage_report(run_id: str) -> Path:
                       f"each call's full generation cost (${total_r:.4f} for the agent run, ${total_r / n:.5f} per request; "
                       f"new incremental spend in this cached re-run was ${live_r:.4f}).", ""]
         lines += ["By provider and model:", ""]
-        t2, _ = _table(agent, ("provider", "model"))
+        t2, tot2 = _table(agent, ("provider", "model"))
         lines += t2
+        if tot2["cost"] != tot["cost"]:
+            lines += ["", f"_Note: each table sums its 4-decimal rounded row costs, so single-row (`${tot2['cost']:.4f}`) "
+                      f"and multi-row (`${tot['cost']:.4f}`) agent totals differ by `${abs(tot['cost'] - tot2['cost']):.4f}` rounding._"]
     else:
         lines += ["No model calls: this run used `--no-llm` (deterministic safety-net mode).", ""]
     lines += ["", "## One-time media passes (cached in `cache/creatives.json` and `cache/rule_checks.json`)", ""]
+    active_vision_cost = 0.0
     if vision:
         t, tot = _table(vision, ("provider", "model", "role"))
         vb = _vision_breakdown(vision)
+        active_vision_cost = vb["active_cost"]
         n_desc = vb["desc_active"] + vb["desc_superseded"]
         n_rc = vb["rc_active"] + vb["rc_superseded"]
         lines += t + [
@@ -143,6 +162,8 @@ def write_usage_report(run_id: str) -> Path:
             f"Logged across all passes: {n_desc} media descriptions ({vb['desc_active']} active, {vb['desc_superseded']} superseded) "
             f"and {n_rc} rule-check calls ({vb['rc_active']} active in `rule_checks.json`, {vb['rc_superseded']} superseded/abandoned across earlier passes); "
             "active results are cached and reused by every request.",
+            "",
+            f"Cache provenance: `{vb['desc_files']}` active entries in `cache/creatives.json` (`{vb['desc_revised']}` also carry an offline IDE `revised` audit pass at `$0` external API billing), and `{vb['rc_active']}` active ad-level rule-check calls produced `{vb['rc_entries']}` cached rule-pair entries across `{vb['rc_ads']}` distinct ads in `cache/rule_checks.json`. Active media API cost: `${vb['active_cost']:.4f}` (`${vb['superseded_cost']:.4f}` superseded).",
             "",
         ]
     else:
@@ -164,6 +185,13 @@ def write_usage_report(run_id: str) -> Path:
     if allrec:
         t, tot = _table(allrec, ("provider", "model"))
         lines += t
+        if agent:
+            lines += [
+                "",
+                f"Per request ({n} requests): Agent `${agent_cost / n:.5f}`/req (`${agent_cost:.4f}`); "
+                f"Agent + active one-time media amortized (`${active_vision_cost:.4f}`) `${(agent_cost + active_vision_cost) / n:.5f}`/req; "
+                f"Overall incl. superseded media passes + judge `${tot['cost'] / n:.5f}`/req (`${tot['cost']:.4f}`).",
+            ]
     else:
         lines.append("No model calls recorded.")
     lines.append("")

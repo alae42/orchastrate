@@ -610,8 +610,56 @@ def load_traces(ids: list[str]) -> dict:
     return out
 
 
+def _judge_warn_category(j: dict) -> str:
+    txt = " ".join((j.get("missing") or []) + (j.get("issues") or [])).lower()
+    if "deck" in txt or "deck_credit" in txt:
+        return "deck-credit attribution or judge deck-fact confusion"
+    if "cap_room" in txt or "shared cap" in txt or "next week" in txt or "no room" in txt or "spend cap" in txt or "cap" in txt:
+        return "cap or remaining-room wording"
+    if "deadline" in txt or "fits_deadline" in txt:
+        return "test-deadline wording"
+    if any(k in txt for k in ("limit", "secondary", "peer", "breakdown", "ratio", "format", "headline")):
+        return "metric, limit, creative, or peer wording"
+    return "other wording or omission"
+
+
+def _warn_triage_lines(results: list[dict], judges: dict, traces: dict | None) -> list[str]:
+    warns = [r for r in results if r["verdict"] == "WARN"]
+    drops = []
+    if traces:
+        for cid, t in traces.items():
+            ne = ((t.get("validation") or {}).get("narrative_errors") or []) if isinstance(t, dict) else []
+            if ne:
+                drops.append((cid, "; ".join(str(x) for x in ne[:3])))
+    if not warns and not drops:
+        return []
+    lines = ["### WARN and validator-drop triage", ""]
+    fails = sum(1 for r in results if r["verdict"] == "FAIL")
+    lines.append(f"- **Hard/allocation checks:** {fails} FAILs across {len(results)} evaluated cases ({len(warns)} WARNs total).")
+    j_warns = [r["case_id"] for r in warns if any(s.startswith("J ") for s in r["soft"])]
+    if j_warns:
+        buckets: dict[str, list[str]] = {}
+        for cid in j_warns:
+            buckets.setdefault(_judge_warn_category(judges.get(cid) or {}), []).append(cid)
+        parts = [f"{cat}: {len(cids)} ({', '.join(cids[:4])}{' ...' if len(cids) > 4 else ''})"
+                 for cat, cids in sorted(buckets.items(), key=lambda kv: (-len(kv[1]), kv[0]))]
+        lines.append(f"- **Judge `<= 2/5` WARNs ({len(j_warns)}):** " + "; ".join(parts) + ".")
+    other_warns = [f"{r['case_id']} ({'; '.join(s for s in r['soft'] if not s.startswith('J '))})"
+                   for r in warns if any(not s.startswith("J ") for s in r["soft"])]
+    if other_warns:
+        lines.append(f"- **Rule/gate WARNs ({len(other_warns)}):** " + "; ".join(other_warns) + ".")
+    if drops:
+        drop_text = "; ".join(f"{cid} ({reason})" for cid, reason in drops[:5])
+        lines.append(f"- **Validator dropped invalid writer part ({len(drops)}):** {drop_text} (remaining plan valid, 0 template fallbacks required)."
+                     if sum(1 for cid in (traces or {}) if ((traces[cid].get("validation") or {}).get("fallback_used"))) == 0
+                     else f"- **Validator dropped invalid writer part ({len(drops)}):** {drop_text}.")
+    lines.append("")
+    return lines
+
+
 def write_report(path: Path, run_id: str, results: list[dict], judges: dict, calib: dict | None,
-                 summary: dict, twist_bench: dict | None = None, extra_sections: list[str] | None = None) -> None:
+                 summary: dict, twist_bench: dict | None = None, extra_sections: list[str] | None = None,
+                 traces: dict | None = None) -> None:
     counts = Counter(r["verdict"] for r in results)
     check_counts = Counter()
     for r in results:
@@ -641,9 +689,19 @@ def write_report(path: Path, run_id: str, results: list[dict], judges: dict, cal
         "reservation requests book complete signed amounts within the stated maximum.",
         "- **Judge**: an LLM reads the question, the computed facts and the written plan and scores 1-5 "
         "whether the text answers every part of the question and stays supported by the facts.",
-        "- **Verdict**: FAIL if any hard check fails (E1-E3, R1, R2 visibility, R4, D1-D5); WARN for soft "
-        "issues (uncited report, untraced number, room left unexplained, fallback text, unverifiable "
-        "creative gate, judge score <= 2); PASS otherwise.",
+        "- **Verdict**: FAIL if any hard check fails (E1-E3, R1, R2 visibility/unconditional test, R4, D1-D5); "
+        "WARN for soft issues (`E0`, `E4`, `R2` finding numbers / conditional test, `R3`, `R5`, `D6`, "
+        "fallback/stage error, unverifiable `gate`, `J` <= 2); PASS otherwise.",
+        "- **Check-code legend**: `E0` trace missing or `run_id` mismatch (WARN); `E1` `get_brief` missing (FAIL); "
+        "`E2` `get_case_scopes` or `query_performance` missing (FAIL); `E3` citation or tool return post-`as_of` (FAIL); "
+        "`E4` metric report uncited (WARN); `R1` recomputed metric/outcome/bound mismatch (FAIL); `R2` arm visibility, "
+        "proposed schema, or missing unconditional `proposed_test` (FAIL) vs finding numbers or conditional test (WARN); "
+        "`R3` video timestamp window mismatch (WARN); `R4` proposed test cost/feasibility mismatch (FAIL); `R5` untraced "
+        "rationale numbers (WARN); `D1` ineligible/non-campaign/non-whole-dollar spend (FAIL); `D2` ad/scope/shared cap "
+        "exceeded (FAIL); `D3` budget reconciliation failed (FAIL); `D4` funded without confirmed outcomes, settled passing "
+        "secondary/bound, or positive net value (FAIL); `D5` block/reservation/menu booking invalid or suboptimal (FAIL); "
+        "`D6` standard greedy room left unused (WARN); `gate` `unknown` creative gate blocked conservatively (WARN); "
+        "`J` LLM judge score <= 2/5 or judge call error (WARN).",
         "",
         "## Summary",
         "",
@@ -662,6 +720,7 @@ def write_report(path: Path, run_id: str, results: list[dict], judges: dict, cal
         lines += ["Findings by check:", "", "| Check | Count |", "|---|---|"]
         lines += [f"| {k} | {v} |" for k, v in sorted(check_counts.items())]
         lines.append("")
+    lines += _warn_triage_lines(results, judges, traces)
     if calib:
         n = calib.get("cases", 0)
         lines += [
@@ -720,7 +779,8 @@ def write_report(path: Path, run_id: str, results: list[dict], judges: dict, cal
 
 def resolve_run(run: str) -> str:
     if run == "latest":
-        all_scored = sorted(p.name for p in config.RUNS_DIR.glob("*-scored") if (p / "summary.json").exists())
+        all_scored = sorted(p.name for p in config.RUNS_DIR.glob("*-scored")
+                            if (p / "summary.json").exists() and "replay" not in p.name)
         llm_scored = [n for n in all_scored if "nollm" not in n]
         chosen = llm_scored or all_scored
         if not chosen:
@@ -791,9 +851,10 @@ def main(argv=None) -> int:
     sample_traces = load_traces(list(ds.sample_ids))
     calib = calibration(ds, sample_traces) if sample_traces else None
     from evaluation.ablation import report_lines
-    extra = report_lines(ds, {c: traces[c] for c in ids if c in traces})
+    scored_traces = {c: traces[c] for c in ids if c in traces}
+    extra = report_lines(ds, scored_traces)
     out = config.EVALUATION_DIR / "evaluation.md"
-    write_report(out, run_id, results, judges, calib, summary, twist_bench=twist_bench, extra_sections=extra)
+    write_report(out, run_id, results, judges, calib, summary, twist_bench=twist_bench, extra_sections=extra, traces=scored_traces)
     from evaluation.usage import write_usage_report
     write_usage_report(run_id)
     counts = Counter(r["verdict"] for r in results)

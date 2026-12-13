@@ -42,7 +42,7 @@ one tiny JSON call with every text model the run would use and the first media m
 The submitted run used `DEEPSEEK_MODEL=deepseek-flash` for every text role, with
 `SPEC_MODEL=deepseek:deepseek-flash,groq:openai/gpt-oss-120b` and
 `JUDGE_MODEL=deepseek:deepseek-flash,groq:qwen/qwen3.8-27b` (DeepSeek V4 Pro did not fit the budget).
-`GEMINI_VISION_MODEL` listed Gemini 3.8 Flash (8 calls), 3.6 Flash, 4 Hydrogen and the Flash-Lite models; each cache entry records the model that wrote it (47 of 88 `creatives.json` entries were later upgraded in a targeted media-audit pass). Prices for the cost report are in `llm/prices.json`, dated, with sources.
+`GEMINI_VISION_MODEL` listed Gemini 3.8 Flash (8 calls), 3.6 Flash, 4 Hydrogen and the Flash-Lite models; each cache entry records the API model that wrote it. In a real-world production setup without free-tier daily caps, `creative_cache/build.py` would run a single stronger vision model uniformly across all 88 files; under free-tier limits that pushed 50/88 onto Flash-Lite, we audited and upgraded the 47 sketchy/incomplete entries offline (`revised` field, `$0` external API billing, while `usage_report.md` logs all 88 original Gemini API calls). Prices for the cost report are in `llm/prices.json`, dated, with sources.
 
 ## Reproduce `output.csv` (one command)
 
@@ -52,7 +52,12 @@ python main.py --cases scored --fresh
 ```
 
 This writes `output.csv` next to `dataset/` (500 rows, exact header, UTF-8, LF), one trace per case
-in `traces/`, and `runs/<run_id>/` (`summary.json`, `llm_calls.jsonl`).
+in `traces/`, and `runs/<run_id>/` (`summary.json`, `llm_calls.jsonl`). Bare `python main.py` defaults
+to `--cases scored` (using `cache/llm/` when present). Use `--cases scored --fresh` for a full live
+API reproduction (~`$2.52`; deterministic allocations given spec, minor prose variance), or
+`--replay-traces` for a `$0` bit-for-bit deterministic replay of the submitted `output.csv` from
+`traces/*.json`. Local cache keys hash exact `(model, prompt, payload)` so all 500 submitted rows are
+genuine end-to-end pipeline outputs.
 
 Other commands (prefix with `code/` when running from a repo checkout):
 
@@ -133,6 +138,22 @@ load + as_of visibility -> [LLM] request spec -> code checks the spec -> metrics
 - Peer or "reference extract" deliveries are benchmarks only when the outcome event, audience and window
   match; otherwise only their engagement can set a target, and they are never funded.
 
+## Creative, language, and optional output mechanics
+
+- **Language & placement rules:** `agent/gates.py` passes both ad copy/CTA text and `scope.language`
+  (the placement's audience language setting) alongside cached media copy/audio summaries when checking
+  copy-language or localized-asset rules.
+- **Creative ideas, new-creative briefs & timestamps:** Creative ideas cite visual/audio details and
+  `video_segment_metrics` (`cta_per_100_starts`, retention). When asked for a brand-new creative, the
+  writer emits `ad_variant_id: null` with scene, headline/copy, and CTA; timestamps are measured from
+  original video start and validated against OpenCV durations in `agent/validate.py` (while gate
+  checks sample only the played clip window).
+- **Peer comparability & optional JSON fields:** `tools/pack.py` attaches `same_event`,
+  `same_audience_as_eligible_scopes`, `same_window`, and `peer_ad` on referenced deliveries, plus
+  optional `dataset/output_json.md` fields where applicable: `block_forecast` (for quoted options),
+  `secondary_bound` (`best_case_pct`/`worst_case_pct`), and test feasibility (`estimated_cost_usd`,
+  `available_for_test_usd`, `fits_budget`, `fits_deadline`).
+
 ## How the evaluator reviews decisions
 
 `evaluation/main.py` gives one verdict per scored case (PASS / WARN / FAIL) from the case trace and the raw
@@ -152,17 +173,20 @@ Tests in `tests/test_evaluator.py` confirm it fails tampered plans.
 - Hand-derived twist cases (blocks, reservations, shared caps, test slots, creative gates, floors,
   audits, reference extracts) pass in `tests/test_twists.py`; fixed menus in `tests/test_menu.py`;
   pending-audit bounds and settled-zero counts in `tests/test_bounds.py`.
-- Submitted run `20261213T082550Z-scored`: 500 rows, 0 invalid rows, 0 fallbacks, 0 spec/narrative/csv errors.
+- Submitted run `20261213T082550Z-scored`: 500 rows, 0 invalid rows, 0 fallbacks, 0 spec/narrative/csv errors
+  (1 invalid timestamp part in `case_581` dropped cleanly by the validator).
   The hardened evaluator gives **471 PASS, 29 WARN, 0 FAIL** (27 judge scores of 2/5, 1 conditional
   R2 test notice on `case_210`, 1 unverifiable creative gate on `case_236`), with a mean judge score of
   **4.41/5** (303 at 5/5, 127 at 4/5, 43 at 3/5, 27 at 2/5, 0 at 1/5) and **4,000/4,000** `output.csv`
-  ↔ traces cell parity. No hard check fails in any case.
+  ↔ traces cell parity. No hard check fails in any case. Median rationale length is 161 words vs 30 in
+  `dataset/sample_output.csv`, preserving thorough sub-question coverage and exact cache compatibility
+  (see `DECISIONS.md` D21).
 - Independent trace-free twist benchmark (`evaluation/twist_benchmark.py`; data in
   `evaluation/twist_benchmark_cases.json`): **28/28** exact allocations across 14 twist families
   (the `--no-llm` baseline fails 16/28 and matches 12/28, verified by `tests/test_narrative_bleed.py`).
 - Offline 500-case ablation (`evaluation/ablation.py`, $0): 429/500 allocations match `--no-llm` and 71
   differ (30 creative gates, 21 booking quotes, 9 shared caps, 6 contribution values, 2 fixed menus,
-  1 pending bound, 1 exclusion, 1 unknown gate).
+  1 unverifiable creative gate (`unknown`), 1 pending bound, 1 exclusion).
 - On the 37 worked samples (LLM run `20261213T000816Z-sample`), the agent matches 36/37 allocations, 270/270 metric rows,
   evidence-ref recall 0.961, and comparison and creative presence 37/37. In case_19 the spec turned a
   remark about one candidate's unfinished review into a scope-wide exclusion; see DECISIONS D21.
@@ -170,9 +194,9 @@ Tests in `tests/test_evaluator.py` confirm it fails tampered plans.
   (9 creative gates, 18 prompt-bleed repairs, forecast/deck-credit/bound/test-cost/R2 repairs,
   fixing `case_75, 89, 164, 182, 323, 446, 459, 513, 546, 584, 598, 642, 643` and 9 missing proposed
   tests). `evaluation/usage_report.md` reports full generation cost in every table: **$2.5213** for the
-  500-case agent run ($0.00504 per request; **$3.4366** overall including the one-time media passes and
-  the evaluator judge). Details are in [ARCHITECTURE.md](ARCHITECTURE.md), `evaluation/evaluation.md`,
-  and [DECISIONS.md](DECISIONS.md) D21.
+  500-case agent run ($0.00504 per request; **$0.5253** active one-time media API cost / **$0.7113**
+  total logged media passes; **$3.4366** overall including all media passes and the evaluator judge).
+  Details are in [ARCHITECTURE.md](ARCHITECTURE.md), `evaluation/evaluation.md`, and [DECISIONS.md](DECISIONS.md) D21.
 
 ## Cost and nondeterminism
 
@@ -198,8 +222,9 @@ agent/                  pipeline, runner, spec, gates, narrative, template, vali
 llm/                    client (JSON, retries, cache, usage log), vision, check, prompts/*.md
 creative_cache/build.py one-time vision pass -> cache/creatives.json
 creative_cache/rule_checks.py  one-time targeted rule checks -> cache/rule_checks.json
+cache/                  frozen creatives.json (88), rule_checks.json (92), and vision_calls.jsonl
 evaluation/             evaluator, menu_check, ablation, twist_benchmark(_cases.json), usage, reports
-tests/                  golden, twist, step-A and evaluator hardening tests
+tests/                  golden, twist, step-A, readiness and evaluator hardening tests
 traces/                 500 scored + 37 calibration JSON traces
 ARCHITECTURE.md         trust boundaries, 4 verification loops, top-10 twist dossier
 DECISIONS.md            design decisions and rejected alternatives

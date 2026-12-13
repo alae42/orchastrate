@@ -37,6 +37,8 @@ By provider and model:
 | deepseek | deepseek-flash | 1,344 | 6,774,917 | 3,498,240 | 3,365,394 | 10,140,311 | 2.5212 |
 | **Total** | | **1,344** | **6,774,917** | **3,498,240** | **3,365,394** | **10,140,311** | **2.5212** |
 
+_Note: each table sums its 4-decimal rounded row costs, so single-row (`$2.5212`) and multi-row (`$2.5213`) agent totals differ by `$0.0001` rounding._
+
 ## One-time media passes (cached in `cache/creatives.json` and `cache/rule_checks.json`)
 
 | Provider | Model | Role | Calls | Input tokens | of which cached | Output tokens | Total tokens | Full cost (USD) |
@@ -55,6 +57,8 @@ By provider and model:
 
 Logged across all passes: 88 media descriptions (88 active, 0 superseded) and 177 rule-check calls (48 active in `rule_checks.json`, 129 superseded/abandoned across earlier passes); active results are cached and reused by every request.
 
+Cache provenance: `88` active entries in `cache/creatives.json` (`47` also carry an offline IDE `revised` audit pass at `$0` external API billing), and `48` active ad-level rule-check calls produced `92` cached rule-pair entries across `47` distinct ads in `cache/rule_checks.json`. Active media API cost: `$0.5253` (`$0.1860` superseded).
+
 ## Evaluator LLM judge (not part of producing output.csv)
 
 | Provider | Model | Role | Calls | Input tokens | of which cached | Output tokens | Total tokens | Full cost (USD) |
@@ -62,7 +66,7 @@ Logged across all passes: 88 media descriptions (88 active, 0 superseded) and 17
 | deepseek | deepseek-flash | judge | 500 | 1,409,910 | 274,048 | 54,867 | 1,464,777 | 0.2041 |
 | **Total** | | | **500** | **1,409,910** | **274,048** | **54,867** | **1,464,777** | **0.2041** |
 
-Judge cache hits: 437 of 500 calls served from cache ($0.1802 cached + $0.0239 live = $0.2041 full cost).
+Judge cache hits: 500 of 500 calls served from cache ($0.2041 cached + $0.0000 live = $0.2041 full cost).
 
 ## Overall
 
@@ -74,4 +78,6 @@ Judge cache hits: 437 of 500 calls served from cache ($0.1802 cached + $0.0239 l
 | gemini | gemini-3.8-flash | 8 | 10,831 | 0 | 6,854 | 17,685 | 0.0338 |
 | gemini | gemini-4-hydrogen | 14 | 32,542 | 0 | 31,801 | 64,343 | 0.2873 |
 | **Total** | | **2,109** | **8,863,981** | **3,833,344** | **3,589,972** | **12,453,953** | **3.4366** |
+
+Per request (500 requests): Agent `$0.00504`/req (`$2.5213`); Agent + active one-time media amortized (`$0.5253`) `$0.00609`/req; Overall incl. superseded media passes + judge `$0.00687`/req (`$3.4366`).
 

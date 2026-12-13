@@ -57,7 +57,8 @@ def _text_has_secret(text: str) -> str | None:
 def scan_secrets(root: Path) -> list[str]:
     hits = []
     for p in root.rglob("*"):
-        if not p.is_file() or p.suffix.lower() in {".jpg", ".png", ".mp4", ".zip"}:
+        rel = p.relative_to(root)
+        if not p.is_file() or (set(rel.parts) & EXCLUDE_DIRS) or p.suffix.lower() in {".jpg", ".png", ".mp4", ".zip", ".pyc", ".pyd"}:
             continue
         try:
             text = p.read_text(encoding="utf-8", errors="ignore")
@@ -71,9 +72,11 @@ def scan_secrets(root: Path) -> list[str]:
 
 def final_run_id() -> str | None:
     runs = CODE_DIR / "runs"
-    scored = sorted(p.name for p in runs.glob("*-scored") if (p / "summary.json").exists() and "nollm" not in p.name)
+    scored = sorted(p.name for p in runs.glob("*-scored")
+                    if (p / "summary.json").exists() and "nollm" not in p.name and "replay" not in p.name)
     if not scored:
-        scored = sorted(p.name for p in runs.glob("*-scored") if (p / "summary.json").exists())
+        scored = sorted(p.name for p in runs.glob("*-scored")
+                        if (p / "summary.json").exists() and "replay" not in p.name)
     return scored[-1] if scored else None
 
 
@@ -98,12 +101,15 @@ def relativize_summary(path: Path) -> None:
     except (OSError, ValueError):
         return
     out = data.get("output")
-    if isinstance(out, str) and (Path(out).is_absolute() or ":" in out or out.startswith("\\")):
+    if isinstance(out, str) and (Path(out).is_absolute() or ":" in out or out.startswith(("\\", "/"))):
         p = Path(out)
-        try:
-            data["output"] = p.resolve().relative_to(REPO.resolve()).as_posix()
-        except ValueError:
-            data["output"] = p.name
+        if out.startswith("\\\\") and not str(REPO).startswith("\\\\"):
+            data["output"] = out.replace("\\", "/").rsplit("/", 1)[-1]
+        else:
+            try:
+                data["output"] = p.resolve().relative_to(REPO.resolve()).as_posix()
+            except (OSError, ValueError):
+                data["output"] = out.replace("\\", "/").rsplit("/", 1)[-1]
         path.write_text(json.dumps(data, indent=1, default=str), encoding="utf-8")
 
 
@@ -202,9 +208,6 @@ def antigravity_dirs(ids: list[str]) -> list[Path]:
         else:
             print(f"Antigravity conversation {cid}: no transcript found")
     return out
-
-
-TEXT_SUFFIXES = {".jsonl", ".json", ".md", ".txt"}
 
 
 def stage_antigravity(ids: list[str], trace_root: Path) -> int:

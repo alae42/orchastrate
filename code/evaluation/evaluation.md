@@ -8,7 +8,8 @@ Run evaluated: `20261213T082550Z-scored` (llm mode, 500 scored cases). Every ver
 - **Reasoning**: each decision-metric row is recomputed independently from the raw reports (latest snapshot visible at `as_of`, pooled per ad and scope) and compared field by field; numbers in comparison findings and in the rationale must trace to the evidence pack; analyzed comparisons must use recorded, visible arms; a proposed test is required when a spec sub-question asks for one without a condition (a conditional ask only warns); test cost and feasibility are recomputed; creative timestamps must match the cited video segment.
 - **Decision**: only eligible scopes and campaign ads are funded, in whole dollars, within ad, scope and shared caps and the budget; every funded option has settled outcomes and a settled secondary rate inside the limit; the greedy order is consistent with the objective; block and reservation requests book complete signed amounts within the stated maximum.
 - **Judge**: an LLM reads the question, the computed facts and the written plan and scores 1-5 whether the text answers every part of the question and stays supported by the facts.
-- **Verdict**: FAIL if any hard check fails (E1-E3, R1, R2 visibility, R4, D1-D5); WARN for soft issues (uncited report, untraced number, room left unexplained, fallback text, unverifiable creative gate, judge score <= 2); PASS otherwise.
+- **Verdict**: FAIL if any hard check fails (E1-E3, R1, R2 visibility/unconditional test, R4, D1-D5); WARN for soft issues (`E0`, `E4`, `R2` finding numbers / conditional test, `R3`, `R5`, `D6`, fallback/stage error, unverifiable `gate`, `J` <= 2); PASS otherwise.
+- **Check-code legend**: `E0` trace missing or `run_id` mismatch (WARN); `E1` `get_brief` missing (FAIL); `E2` `get_case_scopes` or `query_performance` missing (FAIL); `E3` citation or tool return post-`as_of` (FAIL); `E4` metric report uncited (WARN); `R1` recomputed metric/outcome/bound mismatch (FAIL); `R2` arm visibility, proposed schema, or missing unconditional `proposed_test` (FAIL) vs finding numbers or conditional test (WARN); `R3` video timestamp window mismatch (WARN); `R4` proposed test cost/feasibility mismatch (FAIL); `R5` untraced rationale numbers (WARN); `D1` ineligible/non-campaign/non-whole-dollar spend (FAIL); `D2` ad/scope/shared cap exceeded (FAIL); `D3` budget reconciliation failed (FAIL); `D4` funded without confirmed outcomes, settled passing secondary/bound, or positive net value (FAIL); `D5` block/reservation/menu booking invalid or suboptimal (FAIL); `D6` standard greedy room left unused (WARN); `gate` `unknown` creative gate blocked conservatively (WARN); `J` LLM judge score <= 2/5 or judge call error (WARN).
 
 ## Summary
 
@@ -27,6 +28,13 @@ Findings by check:
 | J | 27 |
 | R2 | 1 |
 | gate | 1 |
+
+### WARN and validator-drop triage
+
+- **Hard/allocation checks:** 0 FAILs across 500 evaluated cases (29 WARNs total).
+- **Judge `<= 2/5` WARNs (27):** deck-credit attribution or judge deck-fact confusion: 17 (case_37, case_150, case_156, case_201 ...); cap or remaining-room wording: 6 (case_82, case_114, case_221, case_264 ...); metric, limit, creative, or peer wording: 3 (case_482, case_601, case_603); test-deadline wording: 1 (case_459).
+- **Rule/gate WARNs (2):** case_210 (R2 conditional test request not proposed (condition not verified by the evaluator)); case_236 (gate ad_12@scope_1179 could not be verified (blocked conservatively)).
+- **Validator dropped invalid writer part (1):** case_581 (timestamp 150s is beyond the 6s video of ad_67) (remaining plan valid, 0 template fallbacks required).
 
 ## Calibration on the 37 worked samples
 
@@ -76,7 +84,7 @@ The deterministic pipeline was rerun without any LLM for the 500 evaluated cases
 | shared cap | 9 | case_82, case_207, case_221, case_332, case_333, case_375 ... |
 | value per outcome from the text | 6 | case_36, case_44, case_158, case_296, case_532, case_569 |
 | fixed menu | 2 | case_293, case_442 |
-| other | 1 | case_236 |
+| creative gate unverifiable (unknown) | 1 | case_236 |
 | pending-secondary bound | 1 | case_642 |
 | request exclusion | 1 | case_455 |
 

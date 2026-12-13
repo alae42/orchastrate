@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 
 from agent.template import template_rationale
 from agent.validate import comparison_errors, creative_errors, ref_visible, validate_row
-from data import visibility as V
 from data.loader import Dataset, id_num
 from tools import evidence as E
 from tools.allocate import AllocationResult, Constraints, allocate

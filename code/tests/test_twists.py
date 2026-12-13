@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 
 from agent.pipeline import RunContext, spec_unit_values
-from agent.schemas import Booking, GateOut, Quote, RequestSpec, SharedCap, TestOption, TestSpec, UnitValue
+from agent.schemas import Booking, Quote, RequestSpec, SharedCap, TestOption, TestSpec, UnitValue
 from agent.spec import sanitize_spec, spec_to_constraints
 from data.loader import load_dataset
 from tools import feasibility

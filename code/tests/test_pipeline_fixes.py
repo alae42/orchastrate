@@ -1,9 +1,6 @@
 """Offline unit tests for pipeline, validator, LLM client, and evaluator edge cases."""
 from __future__ import annotations
 
-import copy
-import json
-
 from agent.pipeline import _drop_bad_parts
 from agent.schemas import TestOption
 from agent.validate import validate_row

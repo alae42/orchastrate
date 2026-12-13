@@ -5,7 +5,6 @@ upload path fails, frames sampled every 0.5 s with OpenCV are sent as labelled i
 """
 from __future__ import annotations
 
-import json
 import math
 import time
 from pathlib import Path
