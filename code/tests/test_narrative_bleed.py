@@ -74,3 +74,38 @@ def test_excluded_negative_net_reservation_still_gets_forecast():
     fc = res.forecasts[("ad_1", "s1")]
     assert fc["projected_outcomes"] == 21
     assert fc["projected_net_value_usd"] == round(21 * (5.85 - 0.60) - 135.0, 2)
+
+
+def test_consistency_catches_inverted_deck_credit_ratio():
+    alloc = SimpleNamespace(allocations=[])
+    pack = {"options": [{"deck_credit_fact": "ad_93 in California: planning deck credited 200; 140 of those 200 (70.0%) are settled qualifying outcomes"}]}
+    bad = _out("The black ad's 200 credited outcomes are only 70.0% of its 140 settled retained orders.")
+    good = _out("Only 140 of the black ad's 200 credited outcomes (70.0%) are settled retained orders.")
+    assert len(_consistency_issues(bad, pack, alloc)) == 1
+    assert _consistency_issues(good, pack, alloc) == []
+
+
+def test_nollm_baseline_fails_independent_twist_benchmark():
+    from agent.pipeline import RunContext, run_case
+    from data.loader import load_dataset
+    from evaluation.twist_benchmark import TWIST_BENCHMARK, evaluate_twist_benchmark
+    ds = load_dataset()
+    rc = RunContext(ds=ds, llm=None, use_llm=False, run_id="test-nollm")
+    traces = {cid: run_case(rc, cid)[1] for cid in TWIST_BENCHMARK}
+    bench = evaluate_twist_benchmark(traces)
+    assert bench["total"] == len(TWIST_BENCHMARK)
+    # Deterministic --no-llm ignores request-specific rules and must fail a majority of twist cases.
+    assert bench["matched"] < bench["total"] - 10
+
+
+def test_evaluator_warns_on_spec_error():
+    from agent.pipeline import RunContext, run_case
+    from data.loader import load_dataset
+    from evaluation.main import evaluate_case
+    ds = load_dataset()
+    rc = RunContext(ds=ds, llm=None, use_llm=False, run_id="test-spec-err")
+    _row, trace = run_case(rc, "case_36")
+    trace["spec"] = {"error": "RuntimeError: simulated failure"}
+    ev = evaluate_case(ds, trace)
+    assert ev["verdict"] == "WARN"
+    assert any("spec extraction failed" in s for s in ev["soft"])

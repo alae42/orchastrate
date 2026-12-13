@@ -49,8 +49,11 @@ Written for the interview: each entry says what I decided, the evidence, and the
 - Chosen on 2026-12-12 after testing JSON mode and tool calls on each candidate:
   - Agent (spec, gates, narrative): `deepseek-flash`, 0.8-1.4 s per call, the cheapest row of
     the price table, high concurrency.
-  - Judge: `deepseek-v4-pro` (`JUDGE_MODEL`), a stronger and different model, so the judge does not
-    grade text written by its own model.
+  - Judge: originally tested on `deepseek-v4-pro`, then switched to `deepseek-flash` with a Groq
+    `qwen/qwen3.8-27b` fallback (`JUDGE_MODEL`, D19) because V4 Pro exceeded the prepaid budget.
+    Using the same model family for writer and judge is a known limitation; the judge is therefore
+    paired with independent deterministic checks (`E1-E3`, `R1-R4`, `D1-D6`, `menu_check`, and the
+    trace-free 28-case `twist_benchmark.py`).
   - Media: a list of Gemini models tried in order (D10). `gemini-3.8-flash` was the first
     choice but returned 503/504 (overloaded) on every try; `gemini-3.6-flash`, `gemini-4-hydrogen`
     and the Flash-Lite models answered.
@@ -402,12 +405,28 @@ Written for the interview: each entry says what I decided, the evidence, and the
      `constraints` (shared caps, quotes, menus), `allocation_steps`, compact `creatives` (copy/CTA/
      media summary), and referenced-delivery outcome counts, closing the remaining judge blind spots
      (such as `planning_deck_credited_outcomes` event counts).
-- **The submitted run** is `20261213T011526Z-scored` (cached re-run: 1,294 cache hits, 12 new calls,
-  $0.013 new; 0 allocation diffs vs `20261213T000903Z-scored`; 134 pytest tests pass). It has
-  **470 PASS, 30 WARN and 0 FAIL**, with a mean judge score of **4.39/5** (296 at 5/5, 134 at 4/5,
-  41 at 3/5, 29 at 2/5, 0 at 1/5). `output.csv` is its output, byte for byte. `usage_report.md`
-  states how many responses came from the cache and what they cost when first generated: about $2.47
-  in total ($0.00495 per request).
+- **Independent critic follow-up (deck-credit facts, trace-free twist benchmark, usage-table parity,
+  packager trace guard, and spec-error surfacing):**
+  1. `tools/pack.py` and `agent/narrative.py`: added a pre-formatted `deck_credit_fact` string on
+     options that report `planning_deck_credited_outcomes` (34 cases) plus an inverted-ratio check
+     in `_consistency_issues`, eliminating inverted deck-credit ratios (e.g. case_463, 552, 585).
+  2. `evaluation/twist_benchmark.py` and `evaluation/main.py`: added a trace-free, 28-case
+     hand-verified twist benchmark across 14 twist families reported directly in `evaluation.md`
+     (28/28 on the submitted LLM run; `--no-llm` fails 18/28, verified by pytest) so evaluator
+     verification does not rely solely on `trace['spec']`.
+  3. `evaluation/usage.py`: every cost table now displays full generation cost (including cached
+     `--fresh` responses), so role rows, agent totals ($2.4626), per-request cost ($0.00493), and
+     overall totals ($3.3856) add up cleanly while still stating incremental new spend ($0.0286).
+  4. `agent/pipeline.py`, `evaluation/main.py`, and `package_submission.py`: spec-extraction errors
+     now surface as evaluator WARNs instead of passing silently; `package_submission.py code` refuses
+     to ship if fewer than 500 traces are present; and an accidental 0-byte
+     `dataset/campaign_evidence.sqlite` was removed.
+- **The submitted run** is `20261213T020511Z-scored` (cached re-run: 1,268 cache hits, 37 new calls,
+  $0.0286 new; 0 allocation diffs vs `20261213T000903Z-scored`; 137 pytest tests pass). It has
+  **471 PASS, 29 WARN and 0 FAIL**, mean judge score **4.38/5** (297 at 5/5, 126 at 4/5, 49 at 3/5,
+  28 at 2/5, 0 at 1/5), and **28/28** on the independent twist benchmark. `output.csv` is its output,
+  byte for byte. `usage_report.md` reports full generation cost in every table ($2.4626 for the
+  agent run, $0.00493 per request).
 - **Sample calibration with the final code: 36/37.** The spec prompt changed after the earlier
   37/37 sample run (the menu guard), so the samples were re-run. In case_19 the regenerated spec
   turned "the substitution review is unfinished, so the candidate's dollars are not backed" into an

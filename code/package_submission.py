@@ -119,6 +119,11 @@ def build_code_zip() -> int:
         bad = z.testzip()
         names = z.namelist()
     traces = sum(1 for n in names if n.startswith("traces/"))
+    if traces < 500:
+        print(f"Refusing to ship code.zip: expected at least 500 scored traces under traces/, found {traces}")
+        shutil.rmtree(stage)
+        out.unlink(missing_ok=True)
+        return 1
     print(f"code.zip: {len(names)} files ({traces} traces), integrity {'OK' if bad is None else 'BAD: ' + bad}")
     shutil.rmtree(stage)
     return 0 if bad is None else 1

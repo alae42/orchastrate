@@ -422,6 +422,10 @@ def evaluate_case(ds, trace: dict, expected_run_id: str | None = None) -> dict:
     v = trace.get("validation") or {}
     if v.get("fallback_used"):
         soft.append(f"fallback text used ({v.get('fallback_reason')})")
+    if (trace.get("spec") or {}).get("error"):
+        soft.append(f"spec extraction failed ({(trace['spec']['error'])[:80]})")
+    if (trace.get("constraints") or {}).get("error"):
+        soft.append(f"constraint build failed ({(trace['constraints']['error'])[:80]})")
     for g in trace.get("gates") or []:
         if g.get("compliant") == "unknown":
             soft.append(f"gate {g['ad_id']}@{g['scope_id']} could not be verified (blocked conservatively)")
@@ -490,7 +494,7 @@ def judge_case(llm, ds, trace: dict) -> dict:
     keep = ("option", "region", "spend_usd", "qualifying_outcomes", "cost_per_outcome_usd", "outcomes_per_100_usd",
             "net_value_usd", "net_per_dollar", "secondary", "secondary_headroom", "cap_room_after_allocation_usd",
             "ad_cap", "scope_cap", "funded_usd", "fundable", "excluded_because", "outcome_count_status",
-            "secondary_bound", "block_forecast", "engagement", "event_counts", "event_shares_pct")
+            "secondary_bound", "deck_credit_fact", "block_forecast", "engagement", "event_counts", "event_shares_pct")
     creatives_compact = []
     for ad_id, c in list((pack.get("creatives") or {}).items())[:8]:
         entry = {"ad_id": ad_id}
@@ -580,7 +584,8 @@ def load_traces(ids: list[str]) -> dict:
     return out
 
 
-def write_report(path: Path, run_id: str, results: list[dict], judges: dict, calib: dict | None, summary: dict) -> None:
+def write_report(path: Path, run_id: str, results: list[dict], judges: dict, calib: dict | None,
+                 summary: dict, twist_bench: dict | None = None) -> None:
     counts = Counter(r["verdict"] for r in results)
     check_counts = Counter()
     for r in results:
@@ -648,6 +653,24 @@ def write_report(path: Path, run_id: str, results: list[dict], judges: dict, cal
             f"| Creative recommendations present exactly when the worked plan has them | {calib.get('creative_presence', 0)}/{n} |",
             "",
         ]
+    if twist_bench and twist_bench.get("total"):
+        lines += [
+            "## Independent twist benchmark (trace-free ground truth)",
+            "",
+            "Trace-based checks alone can pass a `--no-llm` baseline that ignores request-specific rules. "
+            "This independent check grades 28 hand-derived scored twist cases directly against their expected allocations "
+            "without reading `trace['spec']` (`evaluation/twist_benchmark.py`):",
+            "",
+            f"- **Exact allocation match:** {twist_bench['matched']}/{twist_bench['total']}",
+            "",
+            "| Twist family | Exact match |",
+            "|---|---|",
+        ]
+        for fam, (ok, tot) in twist_bench.get("by_family", {}).items():
+            lines.append(f"| {fam} | {ok}/{tot} |")
+        if twist_bench.get("mismatches"):
+            lines += ["", "Mismatches: " + ", ".join(m["case_id"] for m in twist_bench["mismatches"])]
+        lines.append("")
     lines += ["## Verdict per case", ""]
     for r in results:
         j = judges.get(r["case_id"]) or {}
@@ -715,10 +738,12 @@ def main(argv=None) -> int:
                     if r["verdict"] == "PASS":
                         r["verdict"] = "WARN"
 
+    from evaluation.twist_benchmark import evaluate_twist_benchmark
+    twist_bench = evaluate_twist_benchmark(traces)
     sample_traces = load_traces(list(ds.sample_ids))
     calib = calibration(ds, sample_traces) if sample_traces else None
     out = config.EVALUATION_DIR / "evaluation.md"
-    write_report(out, run_id, results, judges, calib, summary)
+    write_report(out, run_id, results, judges, calib, summary, twist_bench=twist_bench)
     from evaluation.usage import write_usage_report
     write_usage_report(run_id)
     counts = Counter(r["verdict"] for r in results)

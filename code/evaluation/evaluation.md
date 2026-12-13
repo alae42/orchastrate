@@ -1,6 +1,6 @@
 # Evaluation report
 
-Run evaluated: `20261213T011526Z-scored` (llm mode, 500 scored cases). Every verdict below is computed from the case trace (`traces/<case_id>.json`) and the raw dataset.
+Run evaluated: `20261213T020511Z-scored` (llm mode, 500 scored cases). Every verdict below is computed from the case trace (`traces/<case_id>.json`) and the raw dataset.
 
 ## How the evaluator works
 
@@ -14,17 +14,17 @@ Run evaluated: `20261213T011526Z-scored` (llm mode, 500 scored cases). Every ver
 
 | Verdict | Cases |
 |---|---|
-| PASS | 470 |
-| WARN | 30 |
+| PASS | 471 |
+| WARN | 29 |
 | FAIL | 0 |
 
-LLM judge: mean score 4.39 over 500 cases (2: 29, 3: 41, 4: 134, 5: 296).
+LLM judge: mean score 4.38 over 500 cases (2: 28, 3: 49, 4: 126, 5: 297).
 
 Findings by check:
 
 | Check | Count |
 |---|---|
-| J | 29 |
+| J | 28 |
 | gate | 1 |
 
 ## Calibration on the 37 worked samples
@@ -41,6 +41,29 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 | Comparisons present exactly when the worked plan has them | 37/37 |
 | Creative recommendations present exactly when the worked plan has them | 37/37 |
 
+## Independent twist benchmark (trace-free ground truth)
+
+Trace-based checks alone can pass a `--no-llm` baseline that ignores request-specific rules. This independent check grades 28 hand-derived scored twist cases directly against their expected allocations without reading `trace['spec']` (`evaluation/twist_benchmark.py`):
+
+- **Exact allocation match:** 28/28
+
+| Twist family | Exact match |
+|---|---|
+| creative_limit_rule | 3/3 |
+| creative_limit_zero | 1/1 |
+| fixed_menu | 2/2 |
+| image_crop_rule | 2/2 |
+| indivisible_block | 1/1 |
+| negative_net_reservation | 1/1 |
+| operational_export | 1/1 |
+| pending_audit_bound | 2/2 |
+| placement_approval | 9/9 |
+| reservation | 1/1 |
+| secondary_floor_zero | 1/1 |
+| shared_cap | 1/1 |
+| test_slot_exclusivity | 1/1 |
+| unit_value | 2/2 |
+
 ## Verdict per case
 
 ### case_36: PASS
@@ -54,7 +77,7 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 ### case_37: PASS
 
 - Decision: ad_98@scope_655, ad_98@scope_656; $30 of $130 unallocated; 3 options evaluated.
-- Judge: 4/5 (Minor: the rationale says both markets' spend caps are 'used up' and there is 'no remaining room under their caps' — this is true after allocation (cap_room_after_allocation_usd is 0.0 for both), but the phrasing could be clearer that the room was consumed by the allocation rather than pre-existing.; Minor: the rationale does not explicitly restate the success-event definition (first paid app order after an ad-attributed new install, once fulfilled), though it uses the correct cost-per-outcome figures consistent with that definition.)
+- Judge: 3/5 (The rationale says ad_97 'still has $65 of room left but no budget behind it,' but computed shows ad_97@scope_655 cap_room_after_allocation_usd is 65.0 while the allocation_steps state 'ad_97@scope_655: no room (scope room exhausted)' — the plan's own claim that Colorado room is exhausted ($0 remaining) contradicts the $65 room figure it cites for ad_97, and the scope cap of 65 is shared with ad_98's $65 allocation, so the 'room left' framing is inconsistent with the allocation logic.; The rationale claims 'both markets' approved room is used up' and 'Room remaining: Colorado $0 and Texas $0,' but the $30 unallocated is explained by scope room exhaustion; this is consistent with allocation_steps, yet the ad_97 $65 room statement conflicts with it.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_98@scope_655: +$65 (stopped by scope room); $65 left; ad_97@scope_655: no room (scope room exhausted); ad_98@scope_656: +$35 (stopped by scope room); $30 left
@@ -779,11 +802,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 1, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_131@scope_393: +$120 (stopped by budget); $0 left; ad_132@scope_393: no room (budget exhausted)
 
-### case_150: PASS
+### case_150: WARN
 
 - Decision: ad_50@scope_723, ad_51@scope_724; $28 of $125 unallocated; 3 options evaluated.
-- Judge: 4/5 (Minor imprecision: the rationale says 'both approved markets are at their spend caps' as the reason for leaving $28 unallocated, but the Northeast still has $62 of scope room for ad_51 (cap_room_after_allocation_usd 62.0); the actual binding constraint is that ad_51@scope_723 was not funded, so the statement overstates the cap situation.; The rationale's claim that 'the Northeast has no room left after the Cozy Cottage booking' is only true for ad_50; ad_51@scope_723 retains $62 of room, so the framing is slightly misleading though the allocation itself is consistent with the computed allocation steps.)
-- Reasons: all evidence, reasoning and decision checks passed.
+- Judge: 2/5 (The rationale claims the deck's credit for the Country Home video (ad_51) 'does not hold up' and that only 136 of 184 credited outcomes are settled qualifying orders. But the deck credit fact applies to ad_51 in the Northeast (scope_723), not the Midwest placement being funded; the plan conflates the two and misattributes the discrepancy.; The rationale says 'both funded placements have settled counts, so cost per outcome is real ($3.20 and $5.59)' — these match computed values, but the framing that the deck credit is invalid for the funded Midwest placement is unsupported.)
+- Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_50@scope_723: +$62 (stopped by scope room); $63 left; ad_51@scope_723: no room (scope room exhausted); ad_51@scope_724: +$35 (stopped by scope room); $28 left
 
@@ -821,11 +844,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_123@scope_398: +$155 (stopped by budget); $0 left; ad_124@scope_398: no room (budget exhausted)
 
-### case_156: PASS
+### case_156: WARN
 
 - Decision: ad_09@scope_725, ad_11@scope_726; $28 of $125 unallocated; 3 options evaluated.
-- Judge: 4/5 (Minor: the rationale says 'no approved placement has cap room left' for the $28, but ad_11@scope_725 still shows cap_room_after_allocation_usd of 62.0; the actual reason it can't be funded is that scope_725's $62 scope room is exhausted by ad_09, not that no placement has room — wording is slightly imprecise though the allocation outcome is correct.; Minor: the rationale calls the deck's credit to the AirPods ad unsupported and cites 121 vs 187, which is supported, but it does not explicitly note that 187 is ad_09's own settled count (the deck appears to have swapped creatives) — a small gap in clarity, not an error.)
-- Reasons: all evidence, reasoning and decision checks passed.
+- Judge: 2/5 (The rationale misattributes the deck's credit: the deck credited 187 to ad_11 in Twin Cities (planning_deck_credited_outcomes 187, 121 settled = 64.71%), not to the AirPods ad in Chicago. The analyst says 'only 121 of the 187 credited units (64.71%) are settled' for the AirPods ad, but the 121/187 figure belongs to ad_11@scope_725, and the funded AirPods option is ad_11@scope_726 with 88 outcomes.; The rationale claims 'Twin Cities is capped at $62 and Chicago at $35, so $28 stays unallocated because no approved placement has room left.' This is wrong: ad_11@scope_725 has cap_room_after_allocation_usd 62.0 and is fundable, so an approved placement does have room; the $28 is unallocated because the analyst chose not to fund it, not because no room exists.)
+- Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_09@scope_725: +$62 (stopped by scope room); $63 left; ad_11@scope_725: no room (scope room exhausted); ad_11@scope_726: +$35 (stopped by scope room); $28 left
 
@@ -1125,11 +1148,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: allocation: ad_81@scope_200: +$160 (stopped by budget); $0 left
 - Step: excluded: ad_170@scope_200 (substitution_rate pending at the cutoff)
 
-### case_201: PASS
+### case_201: WARN
 
 - Decision: ad_41@scope_760, ad_42@scope_761; $45 of $160 unallocated; 3 options evaluated.
-- Judge: 4/5 (The rationale says the remaining $45 stays unallocated because both approved markets are at their spend caps, but the allocation steps show ad_42@scope_760 had $80 of cap room and was skipped because the California scope room was exhausted by ad_41, not because California was at its cap; the stated reason is imprecise.; The rationale's claim that the deck's credit to one creative is unsupported is a reasonable inference from the planning_deck_credited_outcomes (224) versus ad_42's own retained orders (128), but the deck itself is not in evidence, so the framing is slightly stronger than the facts strictly show.)
-- Reasons: all evidence, reasoning and decision checks passed.
+- Judge: 2/5 (The rationale claims the deck's credit to one creative 'does not hold' by asserting the Quick Share video (ad_42) in California was credited with 224 outcomes and only 128 are settled. The facts show the 224 credited outcomes belong to ad_41 (the group-chat video), not ad_42; ad_42's deck credit is 224 with 128 settled (57.14%), but the analyst misattributes the 224 to the wrong creative, making the comparison unsupported/incorrect.; The rationale says 'both approved markets are at their spend caps (California $80, Texas $35)' as the reason $45 stays unallocated. This is misleading: California's scope cap is $80 and is exhausted, but ad_42@scope_760 still has $80 cap room; the $45 is unallocated because the funded placements hit their caps, not because both markets are fully capped.)
+- Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_41@scope_760: +$80 (stopped by scope room); $80 left; ad_42@scope_760: no room (scope room exhausted); ad_42@scope_761: +$35 (stopped by scope room); $45 left
 
@@ -1197,7 +1220,7 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 ### case_212: PASS
 
 - Decision: ad_123@scope_772, ad_124@scope_773; $43 of $155 unallocated; 3 options evaluated.
-- Judge: 4/5 (The rationale says the Massachusetts video 'takes the full $35 scope cap' — supported — but the claim that 'both approved markets are at their spend caps' is imprecise: New York's room was exhausted by ad_123's $77, yet ad_124@scope_772 still shows $77 cap room; the $43 unallocated is better explained by the allocation steps (scope room exhausted for the funded variants), not by both markets being at cap.; The rationale does not explicitly address the deck's credit: computed shows ad_124@scope_772 has planning_deck_credited_outcomes of 176 versus 110 retained eligible outcomes (62.5%), which is the creative the deck credited; the plan funds ad_123 instead but never reconciles that discrepancy, leaving the 'latest performance deck credits one creative' part of the question only implicitly answered.)
+- Judge: 3/5 (The rationale says the New York Sport Open Earbuds ad (ad_123) 'wins on net contribution' and is the version to fund, but the question asks which creative version to fund based on net contribution from retained Coastal Collection orders; the plan funds ad_123 in New York and ad_124 in Massachusetts, so it does not clearly answer which single version should be funded — it funds two different creatives.; The rationale states 'each reversed order costs $42.00 of net value' — this figure is not present in computed or options and is unsupported.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_123@scope_772: +$77 (stopped by scope room); $78 left; ad_124@scope_772: no room (scope room exhausted); ad_124@scope_773: +$35 (stopped by scope room); $43 left
@@ -1517,11 +1540,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 3, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_61@scope_798: +$135 (stopped by budget); $0 left; ad_58@scope_798: no room (budget exhausted)
 
-### case_256: WARN
+### case_256: PASS
 
 - Decision: ad_86@scope_800, ad_86@scope_801; $25 of $120 unallocated; 3 options evaluated.
-- Judge: 2/5 (The rationale misattributes the deck's 252 credited outcomes to the clothing version (ad_85); the computed event_counts show planning_deck_credited_outcomes: 252 belongs to ad_86@scope_800, and ad_85's qualifying count is 180 with no deck-credited figure. The claim 'only 180 of those were first paid, delivered, eligible orders' is therefore wrong.; The rationale calls ad_86 the 'home-goods version' and ad_85 the 'clothing version', but the scope audience is 'New app shoppers who saved an eligible clothing item' for both scopes, and the creative copy/media summaries do not establish a clothing vs home-goods split for ad_85; ad_86's copy mentions home, but labeling ad_85 'clothing version' is unsupported.)
-- Reasons: J judge score 2/5
+- Judge: 3/5 (The rationale says the deck's credit for the clothing version (ad_85) 'does not hold up' because only 180 of 252 credited orders are settled qualifying outcomes. This is a mischaracterization: the deck credited 252 outcomes while 180 are settled qualifying outcomes; the 71.43% share is a settlement/qualification ratio, not evidence the credit is invalid. The claim that the credit 'does not hold up' is unsupported.; The rationale states 'both markets are at their spend caps' as the reason the remaining $25 stays unallocated. This is imprecise: scope_800 is at its $60 cap, but scope_801's cap is $35 and it is fully allocated at $35, so the statement is loosely true but the framing conflates ad-level and scope-level caps; the ad_85@scope_800 option also has $60 cap room but is blocked by scope room, which the rationale does not clearly distinguish.)
+- Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_86@scope_800: +$60 (stopped by scope room); $60 left; ad_85@scope_800: no room (scope room exhausted); ad_86@scope_801: +$35 (stopped by scope room); $25 left
 
@@ -1537,7 +1560,7 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 ### case_258: PASS
 
 - Decision: ad_108@scope_802, ad_108@scope_803; $35 of $140 unallocated; 3 options evaluated.
-- Judge: 3/5 (Comparisons were requested (wants.comparisons=true) but the comparisons list is empty; the deck-credit vs qualifying-count discrepancy is described in prose but no structured comparison finding is provided; Rationale states 'every approved market is at its spend cap' as the reason for $35 unallocated, but the allocation steps show room was exhausted by scope room (ad_108@scope_802 stopped by scope room, ad_108@scope_803 stopped by scope room); the framing is loosely supported but conflates scope room with cap; The rationale's claim that ad_107 'gets nothing because Eastern room is already used' is supported by allocation_steps, but the plan does not present the requested comparison finding (ad_108 vs ad_107 cost per outcome) as a structured comparison despite comparisons being requested)
+- Judge: 3/5 (No comparisons provided even though computed.wants.comparisons is true (the question asks which version to fund, implying a version comparison); Rationale says 'in US Eastern one more event would put it at 0.3%' — this is correct for ad_108@scope_802 (0.3%), but the sentence is ambiguous; more importantly it states 'the cohort can absorb 6 more events before failing' which matches ad_108 (6), acceptable.; Rationale claims 'both markets' spend caps are used up' as reason for $35 unallocated — supported by cap_room_after_allocation_usd 0.0 for both funded options, acceptable.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_108@scope_802: +$70 (stopped by scope room); $70 left; ad_107@scope_802: no room (scope room exhausted); ad_108@scope_803: +$35 (stopped by scope room); $35 left
@@ -1551,11 +1574,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: allocation: ad_47@scope_457: +$60 (stopped by ad cap); $60 left
 - Step: excluded: ad_46@scope_457 (primary result pending at the cutoff)
 
-### case_261: PASS
+### case_261: WARN
 
 - Decision: ad_05@scope_804, ad_05@scope_805; $25 of $120 unallocated; 3 options evaluated.
-- Judge: 5/5
-- Reasons: all evidence, reasoning and decision checks passed.
+- Judge: 2/5 (The rationale misattributes the deck's 105 credited New York outcomes to ad_01; the deck_credit_fact shows ad_01 was credited 105 with 75 settled qualifying (71.43%), but the plan states 'the deck's 105 credited New York outcomes for ad_01 include only 75 settled qualifying ones' — this is actually consistent with the fact, but the phrasing 'the deck's 105 credited New York outcomes for ad_01' is correct; however the plan says ad_05 wins on cost per outcome in New York at $3.13 vs ad_01 $4.38, which is supported. The unsupported claim is that '$25 stays unallocated because both market caps are exhausted' — the allocation_steps show ad_05@scope_805 stopped by scope room with $25 left, and scope_805 max_spend is $35, so the Chicago cap is exhausted, but the reason given ('both market caps are exhausted') is loosely supported; the real issue is the plan does not address the secondary headroom risk (ad_05@scope_804 has only 12 additional events before fail, ad_05@scope_805 also 12) — not required but the rationale claims 'both stay under the 12% rejection limit' which is true. The clearest unsupported claim: the rationale says ad_01's cost per outcome is $4.38 and 'New York's $60 room is already used by ad_05' — supported. The main error is the statement that the deck's 105 credited outcomes for ad_01 'include only 75 settled qualifying ones (71.43%)' — this is supported by deck_credit_fact. The genuine unsupported claim is that ad_05 'wins on cost per confirmed eligible kit request' in both markets — in Chicago ad_05 is the only option, so no comparison supports 'wins'; and the plan credits ad_05 for the deck's creative without a controlled comparison (comparisons were not requested, so this is a minor issue). Also the rationale does not mention the secondary headroom (only 12 events before fail in each market), which is a material risk given the 12% limit.)
+- Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_05@scope_804: +$60 (stopped by scope room); $60 left; ad_01@scope_804: no room (scope room exhausted); ad_05@scope_805: +$35 (stopped by scope room); $25 left
 
@@ -1579,7 +1602,7 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 ### case_265: PASS
 
 - Decision: ad_33@scope_808, ad_34@scope_809; $40 of $150 unallocated; 3 options evaluated.
-- Judge: 4/5 (Rationale says 'both approved markets are at their caps' as the reason the remaining $40 stays unallocated; the allocation steps show the $40 remains because scope room is exhausted (Mumbai $75 cap used, Delhi NCR $35 scope room used), which is consistent, but the phrasing 'both approved markets are at their caps' is slightly loose since Delhi NCR's cap is a scope room of $35 rather than a market-wide cap.; The rationale's statement that 'the deck's credit to one creative cannot be verified because no comparison rows are in the pack' is reasonable, but the client's question explicitly asks which version to fund based on the deck's credit; the plan does not directly address that the deck credited ad_34 (planning_deck_credited_outcomes 180) versus ad_33, leaving the 'which version' framing only implicitly answered via cost-per-outcome.)
+- Judge: 3/5 (The rationale says 'both approved markets are at their spend caps' as the reason for leaving $40 unallocated, but the allocation steps show ad_33@scope_808 stopped by scope room with $75 left and ad_34@scope_809 stopped by scope room with $40 left; the caps are per-scope, and the $40 unallocated is not because both markets are capped in the stated sense — the wording is imprecise/unsupported.; The rationale claims 'no creative element can be credited' from the deck's credit not holding up, but the question asks which version to fund; the deck-credit fact (180 credited vs 126 settled, 70.0%) is supported, yet the leap to 'no creative element can be credited' is an unsupported inference — the comparison did not isolate a single creative element.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_33@scope_808: +$75 (stopped by scope room); $75 left; ad_34@scope_808: no room (scope room exhausted); ad_34@scope_809: +$35 (stopped by scope room); $40 left
@@ -1587,7 +1610,7 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 ### case_266: WARN
 
 - Decision: ad_54@scope_810, ad_55@scope_811; $30 of $130 unallocated; 3 options evaluated.
-- Judge: 2/5 (The rationale misattributes the deck's credit: it says the 52 outcomes belong to the Northeast ad_55 record, but the 52 attended qualified demos are ad_54@scope_810's own qualifying_outcomes; ad_55@scope_810 has 28 qualifying outcomes (with planning_deck_credited_outcomes 52, which is a separate field, not the attended count).; It claims ad_55 has 'no room left in the Northeast after ad_54 fills the $65 scope cap,' but the limit ad-limit_241 gives ad_55 its own $65 cap on scope_810, and computed shows ad_55@scope_810 cap_room_after_allocation_usd 65.0 and fundable true — so the stated reason for not funding it there is unsupported.)
+- Judge: 2/5 (The rationale describes the funded creatives with headlines and formats that are not supported by the evidence: it calls ad_54 the 'Northeast image ad' with the 'AI costs. Clearer ownership.' headline and ad_55 the 'West Coast AI spend changed. Know why.' ad. The computed creatives show ad_54's copy is about tracing AI spend to teams/projects with CTA 'Learn More', and ad_55's copy is about a clearer view of connected AI spend with CTA 'Request a demo'; no such headlines or 'image ad' format are given.; The rationale says the deck credited the Northeast 'Request a demo' ad with 52 outcomes and that only 28 of 52 (53.85%) are settled qualifying demos, so it is not funded. The deck_credit_fact supports the 52 credited / 28 settled / 53.85% figures, but the claim that this is why it is not funded is misleading: ad_55@scope_810 is not funded because scope_810's $65 room is exhausted by ad_54, not because of the credit discrepancy.)
 - Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_54@scope_810: +$65 (stopped by scope room); $65 left; ad_55@scope_810: no room (scope room exhausted); ad_55@scope_811: +$35 (stopped by scope room); $30 left
@@ -2024,11 +2047,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 3, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_72@scope_493: +$150 (stopped by budget); $0 left; ad_71@scope_494: no room (budget exhausted)
 
-### case_330: WARN
+### case_330: PASS
 
 - Decision: ad_21@scope_848, ad_23@scope_849; $33 of $135 unallocated; 3 options evaluated.
-- Judge: 2/5 (The rationale says both approved markets are at their caps and that the West Midlands has $0 left after booking, but the West Midlands scope cap is $35 and the allocation is $35, leaving $33 unallocated — the plan's own allocation steps show $33 left, so the claim that both markets are at their caps is wrong; the $33 is unallocated because scope_849's cap is $35, not because both markets are exhausted.; The rationale says the London video is the stronger buy at $6.47 versus $19.24 for the West Midlands version, but it omits the relevant comparison that ad_23 in London costs $11.32 per claim — the plan does mention this later, but the headline comparison is incomplete.)
-- Reasons: J judge score 2/5
+- Judge: 3/5 (Rationale says '$33 stays unallocated because both approved markets are at their caps' — the allocation steps show $33 remains after ad_23@scope_849 was stopped by scope room, but the framing that both markets are at caps is imprecise; the caps are per-variant/scope (ad_21@scope_848 cap 67, ad_23@scope_849 cap 35), and ad_23@scope_848 still had $67 room but was not funded. The stated reason conflates scope caps with market caps.; Rationale says 'no pending results are outstanding before the 2026-12-12 deadline' — this is not supported by any provided fact; the evidence does not state anything about pending results or their timing.)
+- Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_21@scope_848: +$67 (stopped by scope room); $68 left; ad_23@scope_848: no room (scope room exhausted); ad_23@scope_849: +$35 (stopped by scope room); $33 left
 
@@ -2056,11 +2079,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_72@scope_1413: +$85 (stopped by ad cap); $65 left; ad_71@scope_1414: +$50 (stopped by shared cap ad_71+ad_72); $15 left
 
-### case_334: WARN
+### case_334: PASS
 
 - Decision: ad_23@scope_850, ad_23@scope_851; $33 of $135 unallocated; 3 options evaluated.
-- Judge: 2/5 (The rationale claims the deck credited 182 claims on ad_21 and that only 104 are confirmed; the facts show the opposite: ad_21 has 104 confirmed claims and a planning_deck_credited_outcomes of 182, while ad_23@scope_850 has 182 confirmed claims. The statement 'The deck's credit for 182 claims on ad_21' is unsupported/incorrect.; The rationale says ad_21 'gets nothing because London's $67 placement room is already used up' — the allocation steps confirm no room remains after ad_23@scope_850 takes $67, so this is supported; however the framing that ad_21 loses purely on cost is muddled by the incorrect deck-credit claim.)
-- Reasons: J judge score 2/5
+- Judge: 4/5 (Minor imprecision: the rationale says the West Midlands cap is 'fully used' and that both markets are at their spend caps, but the West Midlands scope cap is $35 (not $67) and the $33 unallocated is because both approved markets' room is exhausted — the wording conflates the two caps but the allocation itself is correct.; The rationale's claim that ad_23 'wins on cost per confirmed free-gift claim' in the West Midlands is stated against ad_21 London only; there is no ad_21 West Midlands option, so the cross-market comparison is loosely framed though the numbers cited are accurate.)
+- Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_23@scope_850: +$67 (stopped by scope room); $68 left; ad_21@scope_850: no room (scope room exhausted); ad_23@scope_851: +$35 (stopped by scope room); $33 left
 
@@ -2181,11 +2204,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: allocation: ad_28@scope_299: +$69 (stopped by ad cap); $146 left; ad_29@scope_300: +$75 (stopped by scope room); $71 left
 - Step: excluded: ad_29@scope_299 (number_transfer_failure_rate 13.11% misses the <= 10% limit)
 
-### case_353: WARN
+### case_353: PASS
 
 - Decision: ad_107@scope_867, ad_108@scope_868; $35 of $140 unallocated; 3 options evaluated.
-- Judge: 2/5 (The rationale claims 'no in-force ad limit exists for ad_108 in the East' as the reason the remaining $35 stays unallocated, but the limits list shows ad-limit_291 is in force for ad_108@scope_867 with a $70 cap; the actual reason is that scope_867 room is exhausted (allocation_steps: 'ad_108@scope_867: no room (scope room exhausted)').; The rationale says 'both approved markets are at their spend caps ($70 East, $35 Pacific)' — the $35 is the Pacific scope cap, but the East cap is $70 and the plan's own allocation_steps attribute the stop to scope room, not an ad cap; the wording conflates scope caps with ad caps and is inconsistent with the stated 'no in-force ad limit' claim.)
-- Reasons: J judge score 2/5
+- Judge: 4/5 (Minor: the rationale says the Pacific market's cap is $35, but the limit records show a $70 cap for ad_108@scope_867; the $35 figure is the scope room (max_spend_usd) for scope_868, not a stated cap — wording conflates scope room with cap.; Minor: 'no other approved market has room' is a reasonable inference from the two eligible scopes but is stated more absolutely than the evidence shows.)
+- Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_107@scope_867: +$70 (stopped by scope room); $70 left; ad_108@scope_867: no room (scope room exhausted); ad_108@scope_868: +$35 (stopped by scope room); $35 left
 
@@ -2486,11 +2509,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: allocation: ad_86@scope_530: +$120 (stopped by budget); $0 left
 - Step: excluded: ad_85@scope_530 (first_order_delivery_failure_rate 11.0% misses the <= 10% limit)
 
-### case_396: WARN
+### case_396: PASS
 
 - Decision: ad_46@scope_898, ad_47@scope_899; $25 of $120 unallocated; 3 options evaluated.
-- Judge: 2/5 (The rationale mislabels ad_46 as 'the DGX guide copy' and ad_47 as 'the download-CTA ad' in a way that conflates creatives: ad_46's CTA is 'Learn more' and ad_47's CTA is 'Download', but the rationale then says 'The Northeast download-CTA ad (ad_47) was not funded there because that market's $60 of room was already used by the cheaper ad' — this is consistent with the data, but the earlier phrase 'the Northeast ad that leads with the DGX guide copy (ad_46)' is vague since both ads reference the DGX guide; the distinguishing element is the CTA, not the guide copy.; The rationale claims 'The West Coast has no room left after its $35 cap' — supported (scope_cap 35, cap_room_after_allocation 0).)
-- Reasons: J judge score 2/5
+- Judge: 4/5 (Rationale says '$25 stays unallocated because both approved markets are at their spend caps' — the West Coast scope cap is $35 and the Northeast scope cap is $60, so the $25 is unallocated because scope room is exhausted, which is consistent, but the phrasing 'both approved markets are at their spend caps' is slightly imprecise since ad_47@scope_898 still has $60 of its own cap room (the rationale does clarify this later).; Rationale states 'of the 133 downloads it credits, only 91 (68.42%) are settled qualifying outcomes' — supported by deck_credit_fact, but the framing 'downloads it credits' vs 'settled qualifying outcomes' is a reasonable paraphrase of the provided fact.)
+- Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_46@scope_898: +$60 (stopped by scope room); $60 left; ad_47@scope_898: no room (scope room exhausted); ad_47@scope_899: +$35 (stopped by scope room); $25 left
 
@@ -2658,7 +2681,7 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 ### case_419: WARN
 
 - Decision: ad_01@scope_906, ad_05@scope_907; $25 of $120 unallocated; 3 options evaluated.
-- Judge: 2/5 (The rationale mislabels the comparison: it says '$3.56 in New York versus $4.98 for the same ad in New York' — $4.98 is ad_05 in New York, not the same ad as ad_01; the comparison is stated incorrectly.; The rationale claims 'New York has $60 of approved room and Chicago $35, and both are now fully used; the remaining $25 stays unallocated because no approved market has any spend room left.' This is wrong: ad_05@scope_906 (New York) still has $60 of cap room after allocation (cap_room_after_allocation_usd 60.0), so an approved market does have room. The claim that no approved market has spend room is unsupported.)
+- Judge: 2/5 (The rationale misattributes the deck credit: the 63 credited outcomes and the 45-of-63 (71.43%) settled figure belong to ad_05 in New York City, not to the New York ad being funded (ad_01). ad_01 has 63 confirmed eligible kit requests with no deck-credit discrepancy.; The rationale says the New York ad wins at $3.56 versus $4.98 'for the same ad in New York' — but $4.98 is ad_05, a different creative, so this is not a same-ad comparison and the framing is wrong.)
 - Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_01@scope_906: +$60 (stopped by scope room); $60 left; ad_05@scope_906: no room (scope room exhausted); ad_05@scope_907: +$35 (stopped by scope room); $25 left
@@ -2730,11 +2753,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: allocation: none
 - Step: excluded: ad_107@scope_548 (first_attempt_assigned_test_link_share 93.0% misses the >= 94% limit); ad_108@scope_548 (first_attempt_assigned_test_link_share 92.0% misses the >= 94% limit)
 
-### case_430: PASS
+### case_430: WARN
 
 - Decision: ad_67@scope_913, ad_68@scope_914; $38 of $145 unallocated; 3 options evaluated.
-- Judge: 4/5 (Minor: the rationale says the deck's credit to one creative is 'not supported' and attributes the 224 figure to the London version it credits; the 224 planning-deck credited outcomes actually belong to ad_68@scope_913 (the other London version), not ad_67. The comparison of 224 credited vs 140 fulfilled is correctly tied to ad_68, but the wording 'the London version it credits' is ambiguous and could mislead.; Minor: 'no ad-level limit row for the West Midlands ad' is accurate (only ad_67 and ad_68 at scope_913 have limit rows), but the plan does not explicitly note that ad_68@scope_913 was left unfunded because scope_913 room was exhausted by ad_67 — this is implied by 'both approved markets are at their caps' but not stated for the unfunded option.)
-- Reasons: all evidence, reasoning and decision checks passed.
+- Judge: 2/5 (The rationale misattributes the deck credit: it says the deck credited 224 outcomes to the London ad_68 version, but the deck_credit_fact shows ad_68 in Greater London was credited 224 with 140 (62.5%) settled — the 224 figure belongs to ad_67@scope_913's qualifying outcomes, so the framing conflates the two.; The rationale states 'both approved markets are at their spend caps' as the reason for holding back $38, but the allocation steps show ad_68@scope_913 had no room because scope room was exhausted, and the $38 is simply unallocated budget, not a cap constraint across both markets.)
+- Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 5}
 - Step: allocation: ad_67@scope_913: +$72 (stopped by scope room); $73 left; ad_68@scope_913: no room (scope room exhausted); ad_68@scope_914: +$35 (stopped by scope room); $38 left
 
@@ -2815,11 +2838,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_29@scope_556: booked the complete $138 block (ad-limit_712); projected 19 outcomes
 
-### case_441: PASS
+### case_441: WARN
 
 - Decision: ad_47@scope_921, ad_47@scope_922; $25 of $120 unallocated; 3 options evaluated.
-- Judge: 3/5 (The rationale claims ad_47 'wins on cost per unique confirmed guide download ... at $7.30 on the West Coast, against $5.28 for the other version' — but $7.30 is worse than $5.28, so the West Coast comparison does not support ad_47 winning there; the claim is internally contradictory/unsupported.; The rationale says 'The deck's credit for the other version does not hold up: it counts 57 planning-deck outcomes against 39 confirmed guide downloads' — the 57 planning-deck credited outcomes belong to ad_46@scope_921 per event_counts, but the framing conflates the deck's credit with ad_46's confirmed downloads without clear support; the comparison of 57 vs 39 is stated but the conclusion 'does not hold up' is weakly supported.)
-- Reasons: all evidence, reasoning and decision checks passed.
+- Judge: 2/5 (The rationale claims ad_46 'gets nothing because the Northeast cap is already full' and that '$25 stays unallocated because no approved market has room left.' This is wrong: ad_46@scope_921 has cap_room_after_allocation_usd of 60.0 and fundable=true; the $25 is unallocated because the client's allocations only used $95 of the $120 budget, not because caps are exhausted.; The rationale says 'both markets' spend caps are used up' as the reason for holding back $25 — the West Coast scope cap is 35 and was fully allocated, but the Northeast ad_46 cap room (60) remains open, so the blanket 'no approved market has room left' claim is unsupported.)
+- Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_47@scope_921: +$60 (stopped by scope room); $60 left; ad_46@scope_921: no room (scope room exhausted); ad_47@scope_922: +$35 (stopped by scope room); $25 left
 
@@ -2843,7 +2866,7 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 ### case_444: WARN
 
 - Decision: ad_85@scope_925, ad_86@scope_926; $25 of $120 unallocated; 3 options evaluated.
-- Judge: 2/5 (The rationale claims the deck's credit to one creative 'does not hold' because the credited ad shows 147 deck-credited outcomes against 105 actual orders. This is wrong: the 147 deck-credited outcomes belong to ad_85@scope_925 (which has 147 actual qualifying outcomes), while ad_86@scope_925 has 105 actual outcomes and 147 planning_deck_credited_outcomes. The analyst conflated the two options and drew an unsupported conclusion.; The rationale says 'the Hyderabad cap is already used by the better-performing ad' as the reason ad_86@scope_925 gets nothing. The allocation_steps show ad_86@scope_925 was stopped because scope room was exhausted by ad_85's $60 allocation, which is consistent, but the framing that the cap is 'used by the better-performing ad' is a reasonable inference; however the deck-credit claim is the material error.)
+- Judge: 2/5 (The rationale claims the remaining $25 stays unallocated because 'every approved market is at its spend cap' and 'the home-goods ad has no room left in Hyderabad.' This is wrong: ad_86@scope_925 has cap_room_after_allocation_usd of 60.0 and is fundable, and the allocation_steps show ad_86@scope_925 was skipped only because scope_925's scope room was exhausted by ad_85, not because the ad itself has no room. The stated reason contradicts the facts.; The rationale says 'All outcome counts are settled, so no results are pending before the 2026-11-21 deadline,' but the deck-credit discussion itself references a planning deck figure (147) that is not a settled qualifying count, so the blanket 'no results pending' framing is at best imprecise.)
 - Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_85@scope_925: +$60 (stopped by scope room); $60 left; ad_86@scope_925: no room (scope room exhausted); ad_86@scope_926: +$35 (stopped by scope room); $25 left
@@ -2994,11 +3017,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: allocation: ad_11@scope_939: +$62 (stopped by ad cap); $63 left
 - Step: excluded: ad_09@scope_938 (zero spend cap (ad-limit_355))
 
-### case_463: WARN
+### case_463: PASS
 
 - Decision: ad_92@scope_940, ad_93@scope_941; $28 of $125 unallocated; 3 options evaluated.
-- Judge: 2/5 (The rationale claims the California black ad's 200 credited outcomes are 'only 70.0% of its 140 settled retained orders' — this is inverted and wrong: 140 retained orders are 70.0% of the 200 deck-credited outcomes, not the reverse. The stated comparison (200 vs 140) is also internally contradictory.; The rationale says '$28 stays unallocated because both approved markets are at their spend caps' — the allocation steps show $28 remains because scope room was exhausted ($62 and $35 caps), which is consistent, but the framing that both markets are 'at their spend caps' is acceptable; the main error is the inverted percentage claim.)
-- Reasons: J judge score 2/5
+- Judge: 3/5 (No explicit statement of which creative version (ad_92 vs ad_93) should be funded as the single credited version — the plan funds two different creatives across markets rather than resolving the deck's credit to one version; Rationale says 'the California ad wins on cost per retained order at $3.31 versus $4.73 for the same ad in California' — this is self-contradictory wording (comparing ad_92 to ad_93 in the same market, not 'the same ad'); Rationale says 'both approved markets are at their spend caps: California is full at $62 and New York at $35' — New York's scope cap is $35 and is full, but California's scope cap is $62 and is full; the phrasing conflates ad caps and scope caps, though the numbers match)
+- Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_92@scope_940: +$62 (stopped by scope room); $63 left; ad_93@scope_940: no room (scope room exhausted); ad_93@scope_941: +$35 (stopped by scope room); $28 left
 
@@ -3069,12 +3092,12 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 2, 'get_ad_limits': 2, 'query_performance': 1, 'get_ab_test': 2, 'get_delivery': 2, 'inspect_creative': 2}
 - Step: allocation: ad_153@scope_152: +$150 (stopped by budget); $0 left; ad_33@scope_152: no room (budget exhausted)
 
-### case_472: PASS
+### case_472: WARN
 
 - Decision: ad_51@scope_949, ad_51@scope_950; $28 of $125 unallocated; 3 options evaluated.
-- Judge: 4/5 (The client asked for comparisons (computed.wants.comparisons is true), but the plan's comparisons list is empty; the rationale does compare net-per-dollar figures, but no structured comparison finding is provided.; Minor: the rationale says both markets are 'already at their spend caps' as the reason for holding back $28, but the allocation steps show the $28 is simply leftover budget after scope room is exhausted, not a cap on the total budget; wording is slightly imprecise though the numbers are supported.; The rationale's comparison of ad_51 vs ad_50 net-per-dollar is supported by computed values, but it is presented only in prose rather than as a requested comparison entry.)
-- Reasons: all evidence, reasoning and decision checks passed.
-- Step: tools: {'get_brief': 1, 'get_case_scopes': 2, 'get_ad_limits': 4, 'query_performance': 1, 'inspect_creative': 4, 'get_delivery': 3, 'get_video_segments': 3, 'get_ab_test': 3}
+- Judge: 2/5 (The rationale claims the deck's credit for the Cozy Cottage video (ad_50) is overstated, saying 'of the 184 outcomes it credits, only 136 (73.91%) are settled qualifying orders.' This misattributes the 184 figure: per the facts, ad_50 in the Northeast was credited 184 by the deck, of which 136 (73.91%) are settled qualifying outcomes. The 184 outcomes belong to ad_51@scope_949, not ad_50. The analyst conflated the two variants' numbers.; The rationale says 'all counts here are settled, so no result is pending past the 2026-12-20 deadline' — this is consistent with outcome_count_status 'settled', but the framing around the 184/136 mix-up makes the settled-count claim misleading as applied to ad_50.)
+- Reasons: J judge score 2/5
+- Step: tools: {'get_brief': 1, 'get_case_scopes': 2, 'get_ad_limits': 4, 'query_performance': 1, 'inspect_creative': 4, 'get_delivery': 3, 'get_video_segments': 3}
 - Step: allocation: ad_51@scope_949: +$62 (stopped by scope room); $63 left; ad_50@scope_949: no room (scope room exhausted); ad_51@scope_950: +$35 (stopped by scope room); $28 left
 
 ### case_473: PASS
@@ -3283,11 +3306,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'get_ab_test': 1, 'inspect_creative': 2}
 - Step: allocation: ad_186@scope_246: +$125 (stopped by budget); $0 left; ad_135@scope_246: no room (budget exhausted)
 
-### case_505: WARN
+### case_505: PASS
 
 - Decision: ad_117@scope_975, ad_118@scope_976; $40 of $150 unallocated; 3 options evaluated.
-- Judge: 2/5 (The rationale misattributes the deck's credited outcomes: it says 'the California ad_118 record shows 162 planning-deck-credited outcomes but only 108 retained orders,' but the 162 planning-deck-credited outcomes belong to ad_117@scope_975 (which also has 162 retained orders), while ad_118@scope_975 has 108 retained orders and no planning-deck-credited figure. The claim that the deck's credit 'does not hold up' is therefore unsupported and contradicts the facts.; The rationale states 'both funded placements have settled counts, so their cost per outcome is confirmed' — this is fine, but the creative-credit conclusion drawn from it is wrong.)
-- Reasons: J judge score 2/5
+- Judge: 3/5 (No explicit statement of how much available room exists in each approved market (California $75, Florida $35) beyond the allocation narrative; Does not address ad_118@scope_975 (California) as an approved market with room that delivery-level results support — it has $75 cap room and is fundable, yet was left unfunded without justification; Rationale says 'no approved market has room left' but ad_118@scope_975 has cap_room_after_allocation_usd 75.0 and is fundable — the claim that no approved market has room is contradicted by the facts; The deck-credit correction (108 of 162, 66.67%) is supported, but the plan does not explain why ad_118 in California is excluded despite having room and passing the secondary limit)
+- Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_117@scope_975: +$75 (stopped by scope room); $75 left; ad_118@scope_975: no room (scope room exhausted); ad_118@scope_976: +$35 (stopped by scope room); $40 left
 
@@ -3308,11 +3331,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: allocation: ad_132@scope_590: +$120 (stopped by budget); $0 left
 - Step: excluded: ad_131@scope_590 (first_sandbox_publish_failure_rate 11.0% misses the <= 10% limit)
 
-### case_512: PASS
+### case_512: WARN
 
 - Decision: ad_11@scope_980, ad_11@scope_981; $28 of $125 unallocated; 3 options evaluated.
-- Judge: 4/5 (The rationale says ad_09 'gets nothing because the Twin Cities cap is already used' — the allocation steps show ad_09@scope_980 had no room because scope room was exhausted by ad_11, which is consistent, but the phrasing attributes the cap to ad_09's own limit rather than the shared scope room; minor imprecision.; The rationale states 'no in-force ad limit exists for Chicago, so only the $35 scope cap applies there' — supported (limits list only covers scope_980), but the $35 figure is the scope max_spend, not a stated 'scope cap' limit; wording is slightly loose though the number is correct.)
-- Reasons: all evidence, reasoning and decision checks passed.
+- Judge: 2/5 (The rationale mislabels the creative: ad_11 is the AirPods Max 2 version, but the deck-credit claim is inverted. The deck credited 238 units for ad_09 (Apple Watch) in Twin Cities, of which 154 (64.71%) are settled qualifying outcomes — the plan says 'the deck's 238 credited units for the Apple Watch version are only 154 settled qualifying outcomes (64.71%)' which is actually correct, but it also states ad_11 has 'the strongest delivery-level results' while the deck credit belongs to ad_09; the plan conflates the two.; The rationale says 'The Apple Watch version gets nothing because the Twin Cities cap is fully used by the AirPods version' — this is consistent with the allocation steps, but the plan never addresses that ad_09 has the deck credit the question asks about; it should clarify the credited creative is ad_09 and explain why ad_11 is still funded on cost-per-outcome grounds.)
+- Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_11@scope_980: +$62 (stopped by scope room); $63 left; ad_09@scope_980: no room (scope room exhausted); ad_11@scope_981: +$35 (stopped by scope room); $28 left
 
@@ -3421,7 +3444,7 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 ### case_526: PASS
 
 - Decision: ad_97@scope_990, ad_98@scope_991; $30 of $130 unallocated; 3 options evaluated.
-- Judge: 3/5 (The rationale says the deck's credit of 154 outcomes to the other Colorado ad (ad_98@scope_990) 'is not a settled count for that event (it shows 88).' This is misleading: the 154 figure is the planning_deck_credited_outcomes for ad_98@scope_990, while 154 is also the settled qualifying_outcomes for ad_97@scope_990. The analyst conflates the two and implies the deck credited 154 to ad_98 when the settled count for ad_98 is 88; the deck credit is a separate field (154) and the statement is confusingly worded rather than a clean correction.; The rationale claims 'The Texas ad is the only option with room left in its market' — but ad_98@scope_990 has cap_room_after_allocation_usd of 65.0 (room exists in Colorado for ad_98), so this claim is unsupported/incorrect.)
+- Judge: 3/5 (No explicit statement of which creative version (ad_97 vs ad_98) is the recommended funded version beyond the allocation listing; No explicit confirmation that the success event definition matches the client's stated definition (it is restated but not tied to the 'first paid app order after ad-attributed new install, once fulfilled' wording as the chosen counting rule); Rationale says 'Texas has no ad-level in-force limit, so no further limit-based booking quote is available there' — but the $30 unallocated is because Texas scope room is exhausted ($35 cap), not because of absence of an ad-level limit; the stated reason is misleading though the allocation outcome is correct; Rationale frames ad_98@scope_990 as 'not funded' due to 57.14% settled, but the actual binding reason is that Colorado scope room ($65) is already exhausted by ad_97; the settled-outcome framing is a secondary point and could mislead)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_97@scope_990: +$65 (stopped by scope room); $65 left; ad_98@scope_990: no room (scope room exhausted); ad_98@scope_991: +$35 (stopped by scope room); $30 left
@@ -3437,7 +3460,7 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 ### case_529: WARN
 
 - Decision: ad_93@scope_994, ad_93@scope_995; $28 of $125 unallocated; 3 options evaluated.
-- Judge: 2/5 (Rationale states 'the deck's 200 credited outcomes for the white ad' — the 200 planning_deck_credited_outcomes belong to ad_92@scope_994, but the plan attributes them to the white ad while also saying 'only 140 of 450 placed orders were retained'; the 200 credited figure is for ad_92 (white), yet the text conflates the black ad's 200 qualifying outcomes with the deck's 200 credited outcomes, creating an unsupported/confused claim.; Rationale says 'both market caps are used up' as the reason for $28 unallocated — the allocation_steps show ad_93@scope_994 stopped by scope room ($63 left) and ad_93@scope_995 stopped by scope room ($28 left); the $28 unallocated is because scope_995 room is exhausted, not 'both caps', and ad_92@scope_994 had no room. Wording is imprecise/unsupported.)
+- Judge: 2/5 (The rationale says the deck's 200 credited California outcomes are for ad_92 and that only 140 of those 200 settled as retained orders, but the deck_credit_fact attributes the 200 credited outcomes to ad_92 in California while the question credits one creative; the plan then funds ad_93, yet the deck credit fact belongs to ad_92, so the rationale conflates which creative the deck credited and which is funded.; The rationale states 'the deck's 200 credited California outcomes for ad_92 are not all qualifying, since only 140 of those 200 (70.0%) settled as retained orders' — this is supported, but it is presented as the reason to fund ad_93, while the deck credit was for ad_92; the creative-credit logic is internally inconsistent.)
 - Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_93@scope_994: +$62 (stopped by scope room); $63 left; ad_92@scope_994: no room (scope room exhausted); ad_93@scope_995: +$35 (stopped by scope room); $28 left
@@ -3495,7 +3518,7 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 ### case_537: PASS
 
 - Decision: ad_55@scope_996, ad_55@scope_997; $30 of $130 unallocated; 3 options evaluated.
-- Judge: 4/5 (Minor imprecision: the rationale says the $30 is held back 'because both markets are at their spend caps,' but the allocation steps show scope_997 stopped at $35 room with $30 left; the cap explanation is broadly consistent with the allocation steps but the phrasing conflates ad cap and scope room.; The rationale's statement that the deck's credit 'is not supported by the data' is an interpretive claim; the underlying numbers (65 planning-deck-credited vs 35 attended qualified demos for ad_54) are supported, but the causal framing is editorial rather than a computed finding.)
+- Judge: 4/5 (Minor: the rationale says the $30 is unallocated 'because both markets' spend caps are used up' — accurate for the two approved scopes, but the phrasing could be clearer that it is scope room, not a global cap, that binds.; Minor: the deck-credit correction is stated correctly (35 of 65 = 53.85% settled), but the rationale does not explicitly note that ad_54's own no-show rate (17.97%) also passes the limit — it is excluded on cost-per-outcome and cap room, which is the right reason, but the wording 'gets nothing because the Northeast cap is exhausted' is the only justification given.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_55@scope_996: +$65 (stopped by scope room); $65 left; ad_54@scope_996: no room (scope room exhausted); ad_55@scope_997: +$35 (stopped by scope room); $30 left
@@ -3562,7 +3585,7 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 ### case_546: PASS
 
 - Decision: ad_29@scope_1008, ad_29@scope_1009; $38 of $145 unallocated; 3 options evaluated.
-- Judge: 4/5 (Minor imprecision: the rationale says both markets' spend caps are used up, but the $38 unallocated is because each scope's room is exhausted after allocation (Dallas–Fort Worth $72 cap, Houston $35 cap), which is consistent with the allocation steps; wording is slightly loose but not wrong.; The rationale's closing sentence about the deck's 88 outcomes is somewhat confusingly phrased (it attributes 88 to the video in Dallas–Fort Worth, which matches the option's qualifying_outcomes of 88 and the deck-credited 88 for ad_28), but the underlying numbers are supported.)
+- Judge: 4/5 (Rationale says the video 'wins on cost per qualifying household' in Houston at $7.42 versus $5.67 for the image version, but the image version (ad_28) was only measured in Dallas–Fort Worth (scope_1008); there is no Houston image comparison, so the Houston 'win' is not a like-for-like comparison.; Rationale says 'both markets' spend caps are used up, but the $38 unallocated is because scope room is exhausted (Dallas–Fort Worth $72 cap, Houston $35 cap), which is consistent; however the phrasing 'both markets' spend caps' conflates ad-level and scope-level caps — minor.)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_29@scope_1008: +$72 (stopped by scope room); $73 left; ad_28@scope_1008: no room (scope room exhausted); ad_29@scope_1009: +$35 (stopped by scope room); $38 left
@@ -3604,7 +3627,7 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 ### case_552: WARN
 
 - Decision: ad_63@scope_1013, ad_64@scope_1014; $35 of $140 unallocated; 3 options evaluated.
-- Judge: 2/5 (The rationale claims 'the football-season ad's 210 credited opens are only 60.0% of its 126 eligible first app opens' — this is inverted and wrong. The computed data shows 210 is the planning_deck_credited_outcomes and 126 is the eligible first app opens; the 60.0% figure is eligible_attributed_first_app_open / planning_deck_credited_outcomes (126/210), not 210/126. The stated comparison is unsupported and misstates the relationship.; The rationale says 'no in-force limit rows exist for area B or for the other ads' — this is consistent with the limits list (only ad_63@scope_1013 and ad_64@scope_1013 have rows), so this part is fine, but the surrounding claim about area B being 'capped at $35' is a scope cap (max_spend_usd 35.0), not a limit row; the wording conflates the two.)
+- Judge: 2/5 (The rationale misattributes the deck's credit: the deck credited 210 first app opens to ad_64 in designated area A, but the plan says the Battle Royale ad (ad_63) was credited with 210; ad_63's 210 is its settled qualifying outcome count, not the deck credit.; The claim that the football-season ad's $70 of room in area A 'goes unused' is wrong: ad_64@scope_1013 has cap_room_after_allocation_usd of 70.0 and is fundable, so room exists but was not allocated.)
 - Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_63@scope_1013: +$70 (stopped by scope room); $70 left; ad_64@scope_1013: no room (scope room exhausted); ad_64@scope_1014: +$35 (stopped by scope room); $35 left
@@ -3634,11 +3657,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: allocation: ad_64@scope_619: +$70 (stopped by ad cap); $70 left
 - Step: excluded: ad_63@scope_619 (primary result pending at the cutoff)
 
-### case_556: WARN
+### case_556: PASS
 
 - Decision: ad_28@scope_1015, ad_29@scope_1016; $38 of $145 unallocated; 3 options evaluated.
-- Judge: 2/5 (The rationale claims the deck credited the video with 88 households and that only 64 of those 88 are confirmed completions. The facts show 88 is ad_28@scope_1015's qualifying outcomes and ad_29@scope_1015's planning_deck_credited_outcomes is 88 with 64 confirmed; the analyst conflated the two options and misattributed the 88 to the video's cohort incorrectly.; The rationale says the Dallas video 'gets nothing because Dallas room is fully used by the stronger still ad' — but ad_29@scope_1015 has cap_room_after_allocation_usd of 72.0 and is fundable; the reason it got nothing is the allocation step (scope room exhausted by ad_28), not that the video lacks room. The stated reason is unsupported.)
-- Reasons: J judge score 2/5
+- Judge: 4/5 (Minor imprecision: the rationale says '$38 stays unallocated because both approved markets are at their spend caps ($72 and $35)', but the $38 is unallocated because the funded scopes' room is exhausted; ad_29@scope_1015 still has $72 of cap room (it is unfunded by choice, not by cap), so the stated reason is slightly overstated.; The rationale does not explicitly note that ad_29@scope_1015 (Dallas–Fort Worth video) remains fundable with $72 room but was passed over on cost-per-outcome grounds; this is implied but not stated.)
+- Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_28@scope_1015: +$72 (stopped by scope room); $73 left; ad_29@scope_1015: no room (scope room exhausted); ad_29@scope_1016: +$35 (stopped by scope room); $38 left
 
@@ -3752,11 +3775,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_33@scope_1027: +$150 (stopped by budget); $0 left; ad_34@scope_1028: no room (budget exhausted)
 
-### case_575: PASS
+### case_575: WARN
 
 - Decision: ad_34@scope_1029, ad_34@scope_1030; $40 of $150 unallocated; 3 options evaluated.
-- Judge: 4/5 (The rationale says the deck's single-creative credit cannot be verified because no comparison or delivery IDs were supplied; the pack does contain event counts showing ad_33's planning_deck_credited_outcomes (160) versus its retained eligible outcomes (112), so the credit discrepancy is partly observable, though the analyst's caution is defensible.; The rationale describes ad_33 as 'the multi-colour product showcase' and ad_34 as 'the burgundy-case studio shot'; these creative details are supported by the media summaries, but the rationale does not explicitly tie the deck's credited creative to ad_34, leaving the 'which version' answer implicit rather than stated.)
-- Reasons: all evidence, reasoning and decision checks passed.
+- Judge: 2/5 (The rationale misattributes the deck's credit: it says the deck credited 160 orders to 'the other Mumbai version' (ad_33), but the deck_credit_fact shows ad_33 was credited 160 with 112 settled (70.0%), while ad_34@scope_1029 actually has 160 qualifying outcomes. The claim 'of the 160 orders it credited to the other Mumbai version, only 112 (70.0%) are settled' conflates the two variants and is unsupported as stated.; The rationale describes ad_34 as 'the burgundy-case woman-in-blazer creative' — the media summary supports a burgundy case with black tailored blazer, but the ad_copy for both ad_33 and ad_34 is identical, so crediting the creative element to ad_34 alone is not established by a controlled comparison.)
+- Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_34@scope_1029: +$75 (stopped by scope room); $75 left; ad_33@scope_1029: no room (scope room exhausted); ad_34@scope_1030: +$35 (stopped by scope room); $40 left
 
@@ -3825,16 +3848,16 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 ### case_584: PASS
 
 - Decision: ad_42@scope_1033, ad_42@scope_1034; $45 of $160 unallocated; 3 options evaluated.
-- Judge: 4/5 (The rationale says 'Both markets are now at their spend caps ($80 and $35)' — the $35 is the Texas scope cap, not an ad cap; the ad cap of $80 applies to ad_42@scope_1033 only, so the phrasing conflates scope and ad caps (minor imprecision).; The rationale says 'California has no room left for the group-chat video' — supported by cap_room_after_allocation_usd 0.0 for ad_42@scope_1033 and the ad-limit_457 cap of 80, but the group-chat video (ad_41) also has its own ad-limit_456 cap of 80; the statement is acceptable but slightly loose.)
+- Judge: 3/5 (No explicit statement that the funded version is ad_42 (Quick Share) as the creative credited by the deck — the deck-credit fact actually belongs to ad_41, and the plan does not reconcile this; Does not explicitly confirm the counting rule (one paid and fulfilled order per eligible household, kept through return window) is honored; The rationale says the deck credits the Quick Share version (ad_42), but the evidence shows the planning deck credited 154 outcomes for ad_41 in California (57.14% settled), not ad_42 — this misattributes the deck credit; Claims 'both markets are at their spend caps ($80 California, $35 Texas)' — the $35 is the Texas scope room, not a stated cap; wording conflates scope room with caps)
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_42@scope_1033: +$80 (stopped by scope room); $80 left; ad_41@scope_1033: no room (scope room exhausted); ad_42@scope_1034: +$35 (stopped by scope room); $45 left
 
-### case_585: WARN
+### case_585: PASS
 
 - Decision: ad_118@scope_1035, ad_118@scope_1036; $40 of $150 unallocated; 3 options evaluated.
-- Judge: 2/5 (The deck-credit claim is wrong: the analyst says the getaway version's 234 credited outcomes are 66.67% of its 156 retained orders, but 234 is ad_118's planning_deck_credited_outcomes and 156 is ad_117's retained orders; the computed 66.67% is retained_eligible_soundgear_clips_order / planning_deck_credited_outcomes for ad_117 (156/234), not 234/156.; The rationale says the sister-getaway version gets nothing because California's $75 scope cap is fully used by the funded video, but the cap is per ad variant (ad-limit_459 caps ad_117 at $75); the allocation_steps show ad_117@scope_1035 got no room because scope room was exhausted, not because ad_118 consumed ad_117's cap.)
-- Reasons: J judge score 2/5
+- Judge: 5/5
+- Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_118@scope_1035: +$75 (stopped by scope room); $75 left; ad_117@scope_1035: no room (scope room exhausted); ad_118@scope_1036: +$35 (stopped by scope room); $40 left
 
@@ -3882,7 +3905,7 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 ### case_591: PASS
 
 - Decision: ad_124@scope_1039, ad_124@scope_1040; $43 of $155 unallocated; 3 options evaluated.
-- Judge: 4/5 (The rationale says the earbuds ad's deck credit is overstated because 'only 62.5% of its credited orders are retained eligible Coastal Collection orders' — this is supported (62.5% share), but the phrasing attributes the 62.5% to ad_123's credited orders while the deck credit figure (176) actually belongs to ad_124's event counts; the comparison is loosely worded and could mislead.; The rationale states 'both markets' spend room is used up' and holds back $43 — supported by allocation_steps and cap_room_after_allocation_usd, but the plan does not explicitly note that ad_123@scope_1039 was skipped because scope_1039 room was exhausted by ad_124 (it does mention the earbuds ad gets nothing due to room, which covers this).)
+- Judge: 5/5
 - Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_124@scope_1039: +$77 (stopped by scope room); $78 left; ad_123@scope_1039: no room (scope room exhausted); ad_124@scope_1040: +$35 (stopped by scope room); $43 left
@@ -3989,11 +4012,11 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 3, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_71@scope_644: +$150 (stopped by budget); $0 left; ad_72@scope_643: no room (budget exhausted)
 
-### case_605: WARN
+### case_605: PASS
 
 - Decision: ad_68@scope_1053, ad_68@scope_1054; $38 of $145 unallocated; 3 options evaluated.
-- Judge: 2/5 (The rationale claims the deck's credit of 224 outcomes is not the settled count and that only 140 are fulfilled featured multipack orders. This is wrong: for ad_68@scope_1053 the settled fulfilled_featured_multipack_order count is 224 (outcome_count_status settled), and 140 belongs to ad_67@scope_1053. The $4.73 cost per outcome for ad_68@scope_1053 is based on 224 fulfilled orders, so the claim that the fulfilled-order cost is $7.57/140 is unsupported.; The rationale says the West Midlands booking is smaller because that market's cap is only $35. The scope cap for scope_1054 is $35, but the plan does not cite the ad-level cap; the stated reason is only partly supported (scope room is $35, which is accurate).)
-- Reasons: J judge score 2/5
+- Judge: 3/5 (The rationale says the deck's credit for ad_67 is overstated because 'only 140 of its 224 credited outcomes (62.5%) are settled qualifying orders' — but the deck credited ad_67 with 224 outcomes, and the 224 figure belongs to ad_68@scope_1053. The deck_credit_fact states ad_67 was credited 224 with 140 settled (62.5%), so the '224 credited' framing conflates ad_67's credited count with ad_68's outcome count; the 62.5% share is supported but the surrounding claim is muddled/incorrect.; The rationale says '$38 stays unallocated because both markets' spend caps are fully used' — supported by allocation_steps (scope room exhausted in both), but the phrasing 'both markets' spend caps' is loose; the caps are scope-level (72 and 35), which is acceptable but imprecise.)
+- Reasons: all evidence, reasoning and decision checks passed.
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_68@scope_1053: +$72 (stopped by scope room); $73 left; ad_67@scope_1053: no room (scope room exhausted); ad_68@scope_1054: +$35 (stopped by scope room); $38 left
 
@@ -4104,7 +4127,7 @@ The same agent code was run on `sample_marketing_requests.csv` and compared with
 ### case_620: WARN
 
 - Decision: ad_64@scope_1068, ad_64@scope_1069; $35 of $140 unallocated; 3 options evaluated.
-- Judge: 2/5 (The rationale misstates the deck's credited counts: it says the Battle Royale ad (ad_63) has 120 credited outcomes, but the data shows ad_63 has 72 eligible first app opens and 120 planning-deck credited outcomes; the 60.0% share (72/120) belongs to ad_63, not ad_64, and the text attributes it to the wrong variant and reverses the ratio.; The rationale claims the remaining $35 stays unallocated because 'both markets are at their spend caps and no other ad has an in-force limit' — but ad_63@scope_1068 has an in-force limit (ad-limit_473, cap 70) and is fundable; the correct reason is that scope_1068 room is exhausted by ad_64, not that no other ad has a limit.)
+- Judge: 2/5 (The rationale claims the deck's credit for the Battle Royale version (ad_63) is overstated, saying 'only 72 of its 120 credited outcomes (60.0%) are settled qualifying first app opens.' This misattributes ad_64's numbers to ad_63: the deck_credit_fact shows ad_63 was credited 120 with 72 settled (60.0%), but the rationale frames it as if ad_63 had 120 credited outcomes while the plan elsewhere treats ad_64 as the winner. The 120/72 figures belong to ad_63, not ad_64, and the statement conflates the two variants.; The rationale says 'no other quoted ad has room' to justify leaving $35 unallocated, but ad_63@scope_1068 has cap_room_after_allocation_usd of 70.0 and is fundable; the actual reason ad_63 gets nothing is that scope_1068's $70 room is consumed by ad_64, not that no ad has room. The wording is imprecise/unsupported.)
 - Reasons: J judge score 2/5
 - Step: tools: {'get_brief': 1, 'get_case_scopes': 1, 'get_ad_limits': 2, 'query_performance': 1, 'inspect_creative': 2}
 - Step: allocation: ad_64@scope_1068: +$70 (stopped by scope room); $70 left; ad_63@scope_1068: no room (scope room exhausted); ad_64@scope_1069: +$35 (stopped by scope room); $35 left

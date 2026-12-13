@@ -86,8 +86,9 @@ def run_case(rc: RunContext, case_id: str) -> tuple[dict, dict]:
             spec, spec_trace = extract_spec(rc, req, tc, scopes, limits=limits)
             trace["spec"] = spec_trace
             unit_values, incentive = spec_unit_values(spec, req, ds=ds)
-        except Exception as exc:  # fall back to plain rules for this case
+        except Exception as exc:  # fall back to plain rules for this case and flag it for the evaluator
             trace["spec"] = {"error": f"{type(exc).__name__}: {exc}", "traceback": traceback.format_exc(limit=3)}
+            trace["validation"]["errors"].append(f"spec_error:{type(exc).__name__}")
             spec = None
 
     # 3. metrics for every option (pooled, as_of-aware)

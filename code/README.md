@@ -4,7 +4,11 @@ For each marketing request the agent decides which ads to fund, where, and how m
 evidence published by the request's `as_of` date. It also explains pending results, analyzes completed
 A/B comparisons, proposes tests with cost and timing checks, and suggests creative edits when asked.
 
-Design in one line: **code computes and decides; the LLM reads language and media.** Every number in
+Design in one line: **code computes and decides; the LLM reads language and media.** Architecture-wise,
+this is a **fixed-stage hybrid pipeline with tool-calling during narrative synthesis** rather than an
+unconstrained ReAct loop: retrieval order, `as_of` cutoff filtering, metric pooling, and budget
+optimization are deterministic Python stages so cutoff rules and arithmetic cannot drift, while the
+narrative LLM can call retrieval tools and a `calc` tool for extra lookups. Every number in
 `output.csv` (metrics, ranking, budget split, unallocated amount, test cost) comes from Python. The LLM
 turns the request's fine print into a structured spec, judges creatives against placement rules, and
 writes the comparisons, creative ideas and rationale. A validator checks every row; the deterministic
@@ -144,17 +148,22 @@ Tests in `tests/test_evaluator.py` confirm it fails tampered plans.
 - Hand-derived twist cases (blocks, reservations, shared caps, test slots, creative gates, floors,
   audits, reference extracts) pass in `tests/test_twists.py`; fixed menus in `tests/test_menu.py`;
   pending-audit bounds and settled-zero counts in `tests/test_bounds.py`.
-- Submitted run `20261213T011526Z-scored`: 500 rows, 0 invalid rows, 0 fallbacks.
-  The evaluator gives 470 PASS, 30 WARN (29 judge scores of 2/5, 1 gate it could not verify because
-  the ad has no media) and 0 FAIL, with a mean judge score of 4.39/5 (296 at 5/5, 134 at 4/5). No
+- Submitted run `20261213T020511Z-scored`: 500 rows, 0 invalid rows, 0 fallbacks.
+  The evaluator gives 471 PASS, 29 WARN (28 judge scores of 2/5, 1 gate it could not verify because
+  the ad has no media) and 0 FAIL, with a mean judge score of 4.38/5 (297 at 5/5, 126 at 4/5). No
   hard check fails in any case.
+- Independent trace-free twist benchmark (`evaluation/twist_benchmark.py`): **28/28** exact
+  allocations across 14 twist families (the `--no-llm` baseline fails 18/28, verified by
+  `tests/test_narrative_bleed.py`).
 - The same code on the 37 worked samples (LLM run) matches 36/37 allocations, 270/270 metric rows,
   evidence-ref recall 0.961, and comparison and creative presence 37/37. In case_19 the spec turned a
   remark about one candidate's unfinished review into a scope-wide exclusion; see DECISIONS D21.
-- The run was produced by one fresh 500-case run plus cached re-runs that refined 35 cases (9
-  creative-version gates, 18 prompt-bleed rationales, 8 forecast/consistency refinements; allocations
-  unchanged after the gate fix); `evaluation/usage_report.md` reports the full cost, about $2.47
-  ($0.00495 per request). Details are in `evaluation/evaluation.md` and DECISIONS D21.
+- The run was produced by one fresh 500-case run plus cached re-runs that refined targeted cases
+  (9 creative-version gates, 18 prompt-bleed rationales, 8 forecast/consistency refinements, and
+  34 planning-deck rationales; allocations unchanged after the gate fix). `evaluation/usage_report.md`
+  reports the full generation cost in every table: $2.4626 for the 500-case agent run ($0.00493 per
+  request; $3.3856 overall including the one-time media passes and the evaluator judge). Details are
+  in `evaluation/evaluation.md` and DECISIONS D21.
 
 ## Cost and nondeterminism
 

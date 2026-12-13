@@ -233,6 +233,10 @@ def _example_bleed(out: NarrativeOut, evidence_text: str) -> list[str]:
 _MISSING_OUTCOMES_RE = re.compile(r"no outcome counts were supplied|cannot be quantified because no outcome", re.I)
 _MISSING_PROJECTION_RE = re.compile(r"not computable from the visible pack|projection inputs are missing", re.I)
 _MISSING_SEC_RE = re.compile(r"no closed [a-z -]+ cohort rows were supplied", re.I)
+_INVERTED_DECK_RE = re.compile(
+    r"\b(\d+)\s+(?:planning[- ]deck[- ])?credited\s+[a-z ]{1,25}?(?:are|is)\s+(?:only\s+)?\d+(?:\.\d+)?%\s+of\b[^.]{0,50}?\b(\d+)\b",
+    re.I,
+)
 
 
 def _consistency_issues(out: NarrativeOut, pack: dict, alloc) -> list[str]:
@@ -258,6 +262,12 @@ def _consistency_issues(out: NarrativeOut, pack: dict, alloc) -> list[str]:
         issues.append("rationale says projected outcomes are not computable/missing, but block_forecast is already provided in options")
     if any((o.get("secondary") or {}).get("status") == "confirmed" for o in opts) and _MISSING_SEC_RE.search(rat):
         issues.append("rationale says no closed secondary cohort rows were supplied, but confirmed secondary counts/rates are present in options")
+    for m in _INVERTED_DECK_RE.finditer(rat):
+        if int(m.group(1)) > int(m.group(2)):
+            facts = [o["deck_credit_fact"] for o in opts if o.get("deck_credit_fact")]
+            hint = f" Use exact deck_credit_fact: {'; '.join(facts)}" if facts else ""
+            issues.append(f"rationale inverts the deck-credit ratio ({m.group(1)} credited vs {m.group(2)} settled).{hint}")
+            break
     return issues
 
 

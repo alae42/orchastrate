@@ -114,6 +114,13 @@ def option_row(ds, req: dict, opt: Option, alloc) -> dict:
     }
     if opt.sec_bound:  # client-stated counts for a pending audit: best and worst case, and what it can absorb
         row["secondary_bound"] = opt.sec_bound
+    deck_n = counts.get("planning_deck_credited_outcomes")
+    if isinstance(deck_n, int) and deck_n > 0 and opt.outcomes is not None:
+        pct = _r(100 * opt.outcomes / deck_n)
+        row["deck_credit_fact"] = (
+            f"{opt.ad_id} in {row['region']}: planning deck credited {deck_n}; "
+            f"{opt.outcomes} of those {deck_n} ({pct}%) are settled qualifying outcomes"
+        )
     if opt.outcomes:
         row["cost_per_outcome_usd"] = _r(opt.spend / opt.outcomes)
         row["outcomes_per_100_usd"] = _r(100 * opt.outcomes / opt.spend) if opt.spend else None
