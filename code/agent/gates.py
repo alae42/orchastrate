@@ -170,12 +170,14 @@ QUESTION_RULE_NOTE = (
 JOINT_RULE_NOTE = (
     "This rule comes from the client's question and applies to every candidate below; they compete for "
     "the same placement review. If it names which creative version must ship (for example 'the shipped "
-    "creative must use the <named> explainer / video / creative / wording'), it selects that version: "
-    "compare each candidate's own copy, media description and media file name with the name, answer true "
-    "for the candidate that is the named version and false for the others. A static image with the named "
-    "copy can be the named explainer; do not fail every candidate because no artwork illustrates every "
-    "word of the label. Otherwise judge each candidate on the rule itself. Return one result per "
-    "candidate ad_id.")
+    "creative must use the <named> explainer / video / creative / wording'), it selects that version. "
+    "Identify the named version by its most specific name words (a product, set or theme name) matched "
+    "against each candidate's copy, media description and media file name; descriptive words in the label "
+    "(explainer, unboxing, gift-focused, play-focused, browsing, video) describe that version and do not "
+    "disqualify it. Answer true for the candidate that is the named version and false for the others. A "
+    "static image with the named copy can be the named explainer; do not fail every candidate because no "
+    "artwork illustrates every word of the label. Otherwise judge each candidate on the rule itself. "
+    "Return one result per candidate ad_id.")
 
 
 def played_window(ds, req: dict, scope_id: str, ad_id: str) -> dict | None:
