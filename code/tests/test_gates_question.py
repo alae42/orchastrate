@@ -85,3 +85,31 @@ def test_only_question_rules_carry_the_version_note(ds):
     assert [a["ad_id"] for a in q["other_ads_in_review"]] == ["ad_132"]
     assert "question_rule_note" not in lim and "other_ads_in_review" not in lim
     assert set(lim) == {"as_of", "rule", "creative"}
+
+
+class _JointFakeLLM:
+    def __init__(self, verdicts):
+        self.verdicts, self.payloads = verdicts, []
+
+    def chat_json(self, role, messages, validator=None, case_id=None, max_tokens=None, **kw):
+        p = json.loads(messages[-1]["content"].split("INPUT:\n", 1)[1])
+        self.payloads.append(p)
+        ads = [c["ad_id"] for c in p["candidates"]] if "candidates" in p else [p["rule"]["ad_id"]]
+        obj = {"results": [{"ad_id": a, "compliant": self.verdicts.get(a, "true"), "evidence": "e"} for a in ads]}
+        return validator(obj), [{"input_tokens": 1, "output_tokens": 1}], json.dumps(obj)
+
+
+def test_shared_question_rule_is_judged_jointly_in_one_call(ds):
+    from agent.gates import JOINT_RULE_NOTE
+    req = ds.requests["case_257"]
+    rc = _RC(ds)
+    rc.llm = _JointFakeLLM({"ad_63": "true", "ad_64": "false"})
+    rule = "Shipped creative must use the Battle Royale first-session explainer."
+    cands = [{"scope_id": "scope_1192", "ad_id": "ad_63", "requirement": rule, "source": "question"},
+             {"scope_id": "scope_1192", "ad_id": "ad_64", "requirement": rule, "source": "question"}]
+    out = judge_gates(rc, req, cands, _TC())
+    assert len(rc.llm.payloads) == 1
+    p = rc.llm.payloads[0]
+    assert p["question_rule_note"] == JOINT_RULE_NOTE and [c["ad_id"] for c in p["candidates"]] == ["ad_63", "ad_64"]
+    assert [(v["ad_id"], v["compliant"]) for v in out] == [("ad_63", "true"), ("ad_64", "false")]
+    assert out[0]["usage"] and out[1]["usage"] == []  # one call, counted once

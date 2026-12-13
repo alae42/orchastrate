@@ -90,6 +90,16 @@ def write_usage_report(run_id: str) -> Path:
                   f"- Input tokens: {tot['input'] / n:,.0f}; output tokens: {tot['output'] / n:,.0f}; total tokens: {(tot['input'] + tot['output']) / n:,.0f}",
                   f"- Estimated cost: ${tot['cost'] / n:.5f} per request; ${tot['cost']:.4f} for the run",
                   f"- Responses served from the local cache: {tot['hits']} (0 for a `--fresh` run)", ""]
+        hits = [r for r in agent if r.get("cache_hit")]
+        if hits:
+            # Cached responses cost nothing in this run, but they were paid for when first generated.
+            first = sum(config.estimate_cost(r.get("provider", ""), r.get("model"), r.get("ts"),
+                                             int(r.get("input_tokens") or 0), int(r.get("cached_tokens") or 0),
+                                             int(r.get("output_tokens") or 0)) for r in hits)
+            lines += [f"{len(hits)} of {tot['calls']} responses came from the local response cache, filled by an earlier "
+                      "`--fresh` run of the same pipeline whose prompts were unchanged; their token counts above are those "
+                      f"of the original calls. Generating them cost about ${first:.4f}, so producing this `output.csv` cost "
+                      f"about ${tot['cost'] + first:.4f} in total (${(tot['cost'] + first) / n:.5f} per request).", ""]
         lines += ["By provider and model:", ""]
         t2, _ = _table(agent, ("provider", "model"))
         lines += t2

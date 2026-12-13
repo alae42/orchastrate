@@ -166,6 +166,17 @@ QUESTION_RULE_NOTE = (
     "is a different version (see other_ads_in_review), even if the named version's artwork does not "
     "literally illustrate every word of the label.")
 
+# For a question rule judged with every candidate it applies to (one call, see judge_gates).
+JOINT_RULE_NOTE = (
+    "This rule comes from the client's question and applies to every candidate below; they compete for "
+    "the same placement review. If it names which creative version must ship (for example 'the shipped "
+    "creative must use the <named> explainer / video / creative / wording'), it selects that version: "
+    "compare each candidate's own copy, media description and media file name with the name, answer true "
+    "for the candidate that is the named version and false for the others. A static image with the named "
+    "copy can be the named explainer; do not fail every candidate because no artwork illustrates every "
+    "word of the label. Otherwise judge each candidate on the rule itself. Return one result per "
+    "candidate ad_id.")
+
 
 def played_window(ds, req: dict, scope_id: str, ad_id: str) -> dict | None:
     """The part of the video that played in this placement: from the earliest visible segment start
@@ -207,17 +218,38 @@ def creative_facts(ds, req: dict, ad_id: str, creative_cache: dict, scope_id: st
 
 
 def judge_gates(rc, req: dict, candidates: list[dict], tc) -> list[dict]:
-    """LLM role B. Returns one verdict dict per candidate (with usage)."""
+    """LLM role B. Returns one verdict dict per candidate (with usage).
+
+    A question rule that several candidates must meet is judged in one call with all of them, since
+    a rule naming which version ships is a comparison; every other rule is judged one ad at a time
+    (limit rules keep their exact payload, so cached verdicts stay valid)."""
     from agent.schemas import GateOut
     from llm.prompts import load_prompt
-    results = []
+
+    def is_question(c):
+        return not str(c.get("source") or "").startswith("ad-limit_")
+
+    def ask(payload, case_id):
+        messages = [{"role": "system", "content": load_prompt("_system")},
+                    {"role": "user", "content": load_prompt("creative_gate") + "\n\nINPUT:\n" +
+                     json.dumps(payload, ensure_ascii=False, default=str)}]
+        return rc.llm.chat_json("gate", messages, validator=GateOut.model_validate, case_id=case_id, max_tokens=8000)
+
+    by_rule: dict = {}
+    for i, c in enumerate(candidates):
+        if is_question(c):
+            by_rule.setdefault(c["requirement"], []).append(i)
+    joint = {i for idxs in by_rule.values() if len(idxs) > 1 for i in idxs}
     in_review = sorted({c["ad_id"] for c in candidates}, key=id_num)
-    for cand in candidates:
+    results: dict[int, dict] = {}
+    for i, cand in enumerate(candidates):
+        if i in joint:
+            continue
         facts = creative_facts(rc.ds, req, cand["ad_id"], rc.creative_cache, cand["scope_id"])
         tc.calls.append({"name": "inspect_creative", "args": {"ad_id": cand["ad_id"]},
                          "result_ids": [cand["ad_id"]], "ms": 0})
         payload = {"as_of": req["as_of"], "rule": cand, "creative": facts}
-        if not str(cand.get("source") or "").startswith("ad-limit_"):
+        if is_question(cand):
             payload["question_rule_note"] = QUESTION_RULE_NOTE
             payload["other_ads_in_review"] = [
                 {"ad_id": a, "ad_copy": (rc.ds.ads.get(a) or {}).get("ad_copy"), "cta": (rc.ds.ads.get(a) or {}).get("cta"),
@@ -226,16 +258,12 @@ def judge_gates(rc, req: dict, candidates: list[dict], tc) -> list[dict]:
         seen = visual_check(rc.ds, req, cand)
         if seen:
             payload["visual_check"] = seen
-        messages = [{"role": "system", "content": load_prompt("_system")},
-                    {"role": "user", "content": load_prompt("creative_gate") + "\n\nINPUT:\n" +
-                     json.dumps(payload, ensure_ascii=False, default=str)}]
         verdict = {"scope_id": cand["scope_id"], "ad_id": cand["ad_id"], "source": cand["source"],
                    "requirement": cand["requirement"], "compliant": "unknown", "evidence": "", "reference": "", "usage": []}
         if seen:
             verdict["visual_check"] = seen
         try:
-            out, usage, raw = rc.llm.chat_json("gate", messages, validator=GateOut.model_validate,
-                                               case_id=req["case_id"], max_tokens=8000)
+            out, usage, raw = ask(payload, req["case_id"])
             verdict["usage"] = usage
             for r in out.results:
                 if r.ad_id == cand["ad_id"]:
@@ -243,5 +271,33 @@ def judge_gates(rc, req: dict, candidates: list[dict], tc) -> list[dict]:
                     break
         except Exception as exc:
             verdict["error"] = f"{type(exc).__name__}: {exc}"
-        results.append(verdict)
-    return results
+        results[i] = verdict
+    for requirement, idxs in by_rule.items():
+        if len(idxs) < 2:
+            continue
+        group = [candidates[i] for i in idxs]
+        entries = []
+        for c in group:
+            tc.calls.append({"name": "inspect_creative", "args": {"ad_id": c["ad_id"]}, "result_ids": [c["ad_id"]], "ms": 0})
+            entries.append({"ad_id": c["ad_id"], "scope_id": c["scope_id"],
+                            "creative": creative_facts(rc.ds, req, c["ad_id"], rc.creative_cache, c["scope_id"])})
+        payload = {"as_of": req["as_of"],
+                   "rule": {"requirement": requirement, "source": "question",
+                            "played_window_only": any(c.get("played_window_only") for c in group)},
+                   "question_rule_note": JOINT_RULE_NOTE, "candidates": entries}
+        verdicts = {i: {"scope_id": candidates[i]["scope_id"], "ad_id": candidates[i]["ad_id"], "source": candidates[i]["source"],
+                        "requirement": requirement, "compliant": "unknown", "evidence": "", "reference": "", "usage": [],
+                        "judged_with": [c["ad_id"] for c in group]} for i in idxs}
+        try:
+            out, usage, raw = ask(payload, req["case_id"])
+            verdicts[idxs[0]]["usage"] = usage  # one call: count its usage once
+            by_ad = {r.ad_id: r for r in out.results}
+            for i in idxs:
+                r = by_ad.get(candidates[i]["ad_id"])
+                if r is not None:
+                    verdicts[i].update({"compliant": r.verdict(), "evidence": r.evidence, "reference": r.reference})
+        except Exception as exc:
+            for i in idxs:
+                verdicts[i]["error"] = f"{type(exc).__name__}: {exc}"
+        results.update(verdicts)
+    return [results[i] for i in range(len(candidates))]
