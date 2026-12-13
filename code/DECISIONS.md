@@ -344,3 +344,59 @@ Written for the interview: each entry says what I decided, the evidence, and the
 - **A process lesson.** I started the 500-case run once because a relayed message from the other
   agent asked for it; the user stopped it after 22 cases ($0.07). The go now comes only from the
   user, or from a written checklist both agents sign when the user delegates it.
+
+## D21. The final run: one fresh 500 run, then a gate fix applied through the response cache
+
+- **The fresh run.** `20261212T233235Z-scored` (HEAD `22ff2bb`, started 23:32 UTC after both
+  agents signed the checklist): 19 minutes, 1,307 model calls, 0 invalid rows, 0 fallbacks, 0 spec
+  or narrative errors.
+- **Post-run checks.**
+  - 74 allocations differ from the no-LLM baseline, and each has a spec-level reason: 32 creative
+    gates, 21 block or reservation bookings, 9 shared caps, 6 contribution values, 2 menus, 1
+    bound, and exclusions. case_323 is the data fix.
+  - 11 cases allocated nothing; 4 of those are right.
+- **The bug the other 7 exposed.**
+  - 20 questions say "Placement approval requires the shipped creative to use <named version>",
+    and each twin pair names a different one of its two ads. Question-stated rules have no cached
+    frame check, and the gate judge, seeing one ad at a time, read the label literally ("a static
+    image is not a video explainer"). It failed both ads in 7 cases.
+  - The spec also sometimes attached the rule to a wrong ad id (case_64) or to one scope only
+    (case_452), so the unchecked ad got the money.
+- **The fix** (`a12a51f`, `32f729a`, `c264d68`):
+  - A question rule attached to two or more ads is a placement rule, so every fundable ad is
+    checked against it.
+  - A rule several candidates must meet is judged in one call with all of them, since choosing the
+    named version is a comparison.
+  - The note says the most specific name words (product, set, theme) identify the version, and
+    descriptive words do not disqualify it.
+  - Limit-rule payloads are byte-identical (a test checks this), so their cached verdicts stand.
+- **Applied without a second paid run.** The fresh run had stored every response in the local
+  cache. Re-running all 500 without `--fresh` re-used 1,231 of 1,284 calls and made 53 new ones
+  ($0.04). It took three iterations:
+  1. 7 of 9 fixed, no regressions.
+  2. 9 of 9, but one regression: case_451's "Cozy Cottage unboxing or gift-focused copy" was read
+     as any gift copy.
+  3. 9 of 9, no regressions. Every other version-selection case and all 48 creative-rule cases
+     are unchanged.
+- **The judge needed the writer's facts.** The first judged evaluation gave 129 cases 2/5, mostly
+  for numbers "not in the facts" that came from the writer's pack (outcomes per $100, headroom) and
+  for comparisons the client had not asked for. The judge now gets those computed fields and
+  `wants`. The mean went from 3.14 to 4.22, and it still flags real slips (case_36 gives a wrong
+  reason for an unfunded ad).
+- **Prompt-example bleed.** The other agent's audit found the writer prompt's example names ("the
+  Seattle video", "Boston text ad") in 18 unrelated rationales ("Boston-style ad in Greater
+  London"). A self-check now repairs an answer that uses a prompt-example name its case evidence
+  never mentions. The cached re-run changed exactly those 18 rows (allocations unchanged). The
+  prompt example itself was kept for this submission, because changing it would void every cached
+  writer response; it should be replaced next time.
+- **The submitted run** is `20261213T000903Z-scored` (commit `8ce03cd`). It has 454 PASS, 46 WARN
+  and 0 FAIL, with a mean judge score of 4.23. `output.csv` is its output, byte for byte.
+  `usage_report.md` states how many responses came from the cache and what they cost when first
+  generated: about $2.47 in total.
+- **Sample calibration with the final code: 36/37.** The spec prompt changed after the earlier
+  37/37 sample run (the menu guard), so the samples were re-run. In case_19 the regenerated spec
+  turned "the substitution review is unfinished, so the candidate's dollars are not backed" into an
+  exclusion of the whole scope, which dropped the $81 the worked answer funds. No scored case has an
+  exclusion of that kind; every one of them is an ineligible scope, a peer ad, a $0 limit or an
+  explicit limit text. A keyword rule could patch this one case, but it would be a special case,
+  so the variance is reported instead.
