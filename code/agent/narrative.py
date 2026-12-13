@@ -170,10 +170,44 @@ def write_narrative(rc, req: dict, spec, options, alloc, tc, scopes: list[dict] 
                 check["repaired"] = True
         except Exception as exc:  # keep the first answer; the evaluator still reports the numbers
             check["repair_error"] = type(exc).__name__
+    evidence_text = json.dumps([pack, tool_results], ensure_ascii=False, default=str)
+    check["example_bleed_before"] = _example_bleed(obj, evidence_text)
+    if check["example_bleed_before"]:
+        # Self-check: a place name from the prompt's own examples that this case's evidence never
+        # mentions was copied from the instructions. One repair round, kept only if it helps.
+        fix = messages + [{"role": "assistant", "content": raw[:8000]},
+                          {"role": "user", "content": "Your answer uses " + ", ".join(check["example_bleed_before"])
+                           + ", which appear nowhere in this case's INPUT pack (they come from the examples in the "
+                             "instructions). Name ads and places only the way the pack does (its regions, audiences "
+                             "and placements). Return the full corrected JSON object."}]
+        try:
+            obj2, usage2, raw2 = rc.llm.chat_json("narrative", fix, validator=NarrativeOut.model_validate,
+                                                  case_id=req["case_id"], max_tokens=16000, repairs=0)
+            usage = usage + usage2
+            check["example_bleed_after"] = _example_bleed(obj2, evidence_text)
+            if (not check["example_bleed_after"]
+                    and len(_untraced_numbers(obj2, accepted)) <= len(_untraced_numbers(obj, accepted))):
+                obj, raw = obj2, raw2
+                check["bleed_repaired"] = True
+        except Exception as exc:  # keep the first answer
+            check["bleed_repair_error"] = type(exc).__name__
     narrative = finalize(rc.ds, req, spec, obj, pack, alloc)
     return narrative, {"pack_chars": len(messages[1]["content"]), "raw": raw, "parsed": obj.model_dump(),
                        "tool_calls": tool_log, "usage": usage, "wants": pack["wants"], "tests": pack.get("tests") or [],
                        "pack": pack, "tool_numbers": sorted(tool_numbers), "number_check": check}
+
+
+# Place names used as examples in llm/prompts/write_plan.md ("the Seattle video", "Boston text ad").
+# Models sometimes copy them into unrelated cases ("Boston-style ad in Greater London").
+# tests/test_narrative_bleed.py keeps this list in step with the prompt.
+PROMPT_EXAMPLE_NAMES = ("Seattle", "Boston")
+
+
+def _example_bleed(out: NarrativeOut, evidence_text: str) -> list[str]:
+    """Prompt-example names the answer uses although this case's evidence never mentions them."""
+    text = json.dumps(out.model_dump(), ensure_ascii=False)
+    return [w for w in PROMPT_EXAMPLE_NAMES
+            if re.search(rf"\b{w}\b", text) and not re.search(rf"\b{w}\b", evidence_text)]
 
 
 def _untraced_numbers(out: NarrativeOut, accepted: set) -> list[float]:
