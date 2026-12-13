@@ -30,3 +30,6 @@ agent-sync/
 code/cache/llm/
 code/runs/
 code/traces/
+
+# Local chat snapshots (session logs; never commit or package)
+transcript-snapshots/
