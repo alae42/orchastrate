@@ -2,6 +2,7 @@
 
     python code/package_submission.py code         # -> code.zip (contents of code/ at the zip root)
     python code/package_submission.py transcript   # -> agent-trace.zip and chat_transcript.zip
+    python code/package_submission.py transcript --antigravity ID[,ID...]   # also stage Antigravity conversations
 
 Both commands scan the staged files for API keys and refuse to zip if any are found.
 Close the Claude Code sessions before `transcript` so their logs are complete.
@@ -131,7 +132,39 @@ def claude_project_dirs() -> list[Path]:
     return [p for p in base.iterdir() if p.is_dir() and p.name.lower() == key]
 
 
-def build_transcript_zip() -> int:
+def antigravity_dirs(ids: list[str]) -> list[Path]:
+    """Antigravity conversation folders (brain/<conversation-id>) for the given ids, in any surface."""
+    base = Path(os.environ.get("USERPROFILE", str(Path.home()))) / ".gemini"
+    out = []
+    for cid in ids:
+        for app in ("antigravity", "antigravity-cli", "antigravity-ide"):
+            d = base / app / "brain" / cid
+            if (d / ".system_generated" / "logs" / "transcript.jsonl").exists():
+                out.append(d)
+                break
+        else:
+            print(f"Antigravity conversation {cid}: no transcript found")
+    return out
+
+
+TEXT_SUFFIXES = {".jsonl", ".json", ".md", ".txt"}
+
+
+def stage_antigravity(ids: list[str], trace_root: Path) -> int:
+    """Copy each conversation's text files (transcript and artifacts, not screenshots) under
+    agent-trace/antigravity/<conversation-id>/, keeping their paths inside the conversation."""
+    copied = 0
+    for conv in antigravity_dirs(ids):
+        for f in conv.rglob("*"):
+            if f.is_file() and f.suffix.lower() in TEXT_SUFFIXES:
+                out = trace_root / "antigravity" / conv.name / f.relative_to(conv)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(f, out)
+                copied += 1
+    return copied
+
+
+def build_transcript_zip(antigravity_ids: list[str] | None = None) -> int:
     trace_root = REPO / "agent-trace"
     if trace_root.exists():
         shutil.rmtree(trace_root)
@@ -150,6 +183,8 @@ def build_transcript_zip() -> int:
     if not copied:
         print("No Claude Code session files found for this checkout.")
         return 1
+    ag = stage_antigravity(antigravity_ids or [], trace_root) if antigravity_ids else 0
+    copied += ag
     hits = scan_secrets(trace_root)
     if hits:
         print("Refusing to zip: possible secrets in staged traces (redact them first):\n  " + "\n  ".join(hits))
@@ -169,15 +204,17 @@ def build_transcript_zip() -> int:
     with zipfile.ZipFile(outer) as z:
         names = z.namelist()
         ok = z.testzip() is None
-    print(f"agent-trace.zip: {copied} session files; chat_transcript.zip: {names}, integrity {'OK' if ok else 'BAD'}")
+    print(f"agent-trace.zip: {copied} session files ({ag} from Antigravity); chat_transcript.zip: {names}, integrity {'OK' if ok else 'BAD'}")
     return 0 if ok and names == ["log.txt", "agent-trace.zip"] else 1
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("what", choices=["code", "transcript"])
+    ap.add_argument("--antigravity", default="", help="comma-separated Antigravity conversation ids to stage")
     args = ap.parse_args(argv)
-    return build_code_zip() if args.what == "code" else build_transcript_zip()
+    ids = [x.strip() for x in args.antigravity.split(",") if x.strip()]
+    return build_code_zip() if args.what == "code" else build_transcript_zip(ids)
 
 
 if __name__ == "__main__":

@@ -481,6 +481,17 @@ def judge_case(llm, ds, trace: dict) -> dict:
         "plan_text": {"rationale": row.get("rationale"), "comparisons": row.get("comparisons_json"),
                       "creative_recommendations": row.get("creative_recommendations_json")},
     }
+    # The numbers the writer was given (computed by code from the same records), and what the client
+    # asked for, so a pack number is not mistaken for an invention and an unrequested section is not a gap.
+    keep = ("option", "region", "spend_usd", "qualifying_outcomes", "cost_per_outcome_usd", "outcomes_per_100_usd",
+            "net_value_usd", "net_per_dollar", "secondary", "secondary_headroom", "cap_room_after_allocation_usd",
+            "ad_cap", "scope_cap", "funded_usd", "fundable", "excluded_because", "outcome_count_status",
+            "secondary_bound", "block_forecast", "engagement", "event_shares_pct")
+    facts["computed"] = {
+        "wants": pack.get("wants"), "asked": (pack.get("spec") or {}).get("sub_questions"),
+        "scopes": pack.get("scopes"), "funded_totals": pack.get("funded_totals"),
+        "options": [{k: o.get(k) for k in keep if o.get(k) not in (None, [], {})} for o in pack.get("options") or []],
+    }
     facts = {k: v for k, v in facts.items() if v not in (None, [], {}) or k in ("allocations", "options", "plan_text")}
     messages = [{"role": "system", "content": load_prompt("_system")},
                 {"role": "user", "content": load_prompt("judge") + "\n\nINPUT:\n" +
